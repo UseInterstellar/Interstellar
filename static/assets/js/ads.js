@@ -13,16 +13,8 @@
 
     schedule: {
       firstAfter: 5 * MINUTE,
-      afterFirst: { short: 5 * MINUTE, long: 10 * MINUTE },
-      afterLater: { short: 10 * MINUTE, long: 15 * MINUTE },
-    },
-
-    engagement: {
-      inactiveAfter: 60000, 
-      recentWithin: 15000, 
-      ratio: 0.5, 
-      throttle: 1000, 
-      frameDepth: 3, 
+      afterFirst: 10 * MINUTE,
+      afterLater: 15 * MINUTE,
     },
 
     session: {
@@ -367,10 +359,7 @@
     frameLog: [],
     clock: 0, 
     clockAt: 0,
-    lastActivity: 0,
-    engagedMs: 0, 
-    last: 0, 
-    wait: 0, 
+    last: 0,
     consumed: 0, 
     displayed: 0, 
     unconfirmed: 0, 
@@ -409,56 +398,19 @@
   }
   const limitFor = session => (session.peakTabs >= 2 ? CONFIG.limits.multiTab : CONFIG.limits.singleTab);
 
-  const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "touchmove"];
-  let localActivity = Date.now();
   let lastPageClick = 0;
   let lastClickOnAd = false;
   let adAllowance = 0; 
   const clickIsOnAd = event => (event.composedPath ? event.composedPath() : []).some(node => watchedAdNodes.has(node) || adFrames.has(node));
 
-  function noteActivity(event, fromFrame) {
+  function notePageClick(event) {
     if (!event.isTrusted) return;
-    const now = Date.now();
-    if (!fromFrame && event.type === "pointerdown") {
-      lastPageClick = now;
-      lastClickOnAd = clickIsOnAd(event);
-      adAllowance = lastClickOnAd ? 1 : 0;
-      onPageClick();
-    }
-    if (now - localActivity >= CONFIG.engagement.throttle) localActivity = now;
+    lastPageClick = Date.now();
+    lastClickOnAd = clickIsOnAd(event);
+    adAllowance = lastClickOnAd ? 1 : 0;
+    onPageClick();
   }
-  for (const type of ACTIVITY_EVENTS) addEventListener(type, event => noteActivity(event, false), { capture: true, passive: true });
-
-  const watchedDocs = new WeakSet();
-  function watchFrame(frame, depth) {
-    if (depth > CONFIG.engagement.frameDepth) return;
-    const hook = () => {
-      try {
-        const doc = frame.contentDocument;
-        if (!doc || watchedDocs.has(doc)) return;
-        watchedDocs.add(doc);
-        for (const type of ACTIVITY_EVENTS) doc.addEventListener(type, event => noteActivity(event, true), { capture: true, passive: true });
-        watchDocument(doc, depth + 1);
-      } catch {}
-    };
-    frame.addEventListener("load", hook);
-    hook();
-  }
-  function watchDocument(doc, depth) {
-    try {
-      for (const frame of doc.querySelectorAll("iframe")) watchFrame(frame, depth);
-      new MutationObserver(records => {
-        for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (node.nodeType !== 1) continue;
-            if (node.tagName === "IFRAME") watchFrame(node, depth);
-            else for (const frame of node.querySelectorAll?.("iframe") ?? []) watchFrame(frame, depth);
-          }
-        }
-      }).observe(doc, { childList: true, subtree: true });
-    } catch {}
-  }
-  watchDocument(document, 1);
+  addEventListener("pointerdown", notePageClick, { capture: true, passive: true });
 
   let armedHere = false; 
   let graceTimer = 0;
@@ -474,8 +426,6 @@
       if (kind === "displayed") session.displayed++;
       else session.unconfirmed++;
       session.last = session.clock;
-      session.engagedMs = 0;
-      session.wait = 0;
       if (session.pending?.doc === docId) session.pending = null;
     });
   }
@@ -554,15 +504,9 @@
   }
 
   function due(session) {
-    const { schedule, engagement } = CONFIG;
-    const since = session.clock - session.last;
+    const { schedule } = CONFIG;
     if (session.consumed === 0) return session.clock >= schedule.firstAfter;
-    const waits = session.consumed === 1 ? schedule.afterFirst : schedule.afterLater;
-    if (!session.wait) {
-      if (since < waits.short) return false;
-      session.wait = session.engagedMs / since >= engagement.ratio ? waits.long : waits.short;
-    }
-    return since >= session.wait;
+    return session.clock - session.last >= (session.consumed === 1 ? schedule.afterFirst : schedule.afterLater);
   }
 
   async function armPopunder() {
@@ -599,12 +543,11 @@
     try {
       const hidden = document.hidden;
       const arm = await withSession((session, now) => {
-        const { engagement, timing, session: sessionConfig } = CONFIG;
+        const { timing, session: sessionConfig } = CONFIG;
         session.lastSeen = now;
         session.tabs[tabId] = now;
         for (const id of Object.keys(session.tabs)) if (now - session.tabs[id] > sessionConfig.tabStaleAfter) delete session.tabs[id];
         session.peakTabs = Math.max(session.peakTabs, Object.keys(session.tabs).length);
-        if (localActivity > session.lastActivity) session.lastActivity = localActivity;
 
         const pending = session.pending;
         if (pending) {
@@ -618,10 +561,7 @@
         if (hidden) return false;
         const delta = Math.min(now - session.clockAt, timing.tick * 3);
         session.clockAt = now;
-        const sinceInput = now - session.lastActivity;
-        if (sinceInput > engagement.inactiveAfter) return false;
         session.clock += delta;
-        if (sinceInput <= engagement.recentWithin) session.engagedMs += delta;
 
         if (session.pending || session.consumed >= limitFor(session) || session.clock < session.retryAt || !due(session)) return false;
         session.pending = { tab: tabId, doc: docId, at: now, armed: false }; 
