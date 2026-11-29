@@ -7,7 +7,7 @@
   const CONFIG = {
     socialBars: ["https://czernik.org/14/1cc38a6899fdf8ba4dfe779bcc54627b", "https://bauval.org/14/4d2f92b8c68718dd3efb74b9f9b5fa4e"],
     popunders: ["https://abscloud.org/1/8717b825d69c8461460199fb3c6249e4", "https://capitalhospitals.org/1/548d25a3d0428027eb19da7447bb6c85"],
-    blockedHostnames: ["gointerstellar.app"], 
+    blockedDomains: ["gointerstellar.app"], 
 
     limits: { singleTab: 4, multiTab: 8 },
 
@@ -45,7 +45,8 @@
   const LOCK_NAME = "adSession";
 
   function shouldRun() {
-    if (CONFIG.blockedHostnames.includes(location.hostname)) return false;
+    const host = location.hostname.replace(/\.$/, "");
+    if (CONFIG.blockedDomains.some(domain => host === domain || host.endsWith(`.${domain}`))) return false;
     if (document.body?.dataset.shell === "true") return false;
     try {
       if (window.parent !== window && window.parent.document.getElementById("frame-container")) return false;
