@@ -224,6 +224,27 @@ function shellEnabled() {
   }
 }
 
+function isInsideAdFrame() {
+  try {
+    for (let child = window; child.parent !== child; child = child.parent) {
+      const parent = child.parent;
+      if (!parent.adsActive) continue;
+      if (parent.document.body?.dataset.shell === "true") return false;
+      return !parent.document.getElementById("frame-container")?.contains(child.frameElement);
+    }
+  } catch {}
+  return false;
+}
+
+window.blockedInAdFrame = isInsideAdFrame();
+if (window.blockedInAdFrame) {
+  try {
+    window.frameElement.style.setProperty("display", "none", "important");
+  } catch {}
+  document.documentElement.style.display = "none";
+  window.stop();
+}
+
 if (!isFramed() && shellEnabled() && location.pathname !== "/") {
   window.shellRedirecting = true;
   location.replace("/");
@@ -373,13 +394,11 @@ function obfuscateNav(text) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  const blockedHostnames = ["gointerstellar.app"];
-
-  if (!blockedHostnames.includes(window.location.hostname)) {
-    const script = document.createElement("script");
-    script.type = "text/javascript";
-    script.textContent = `(()=>{const k="p",d=15e4,s=()=>{let t=localStorage.getItem(k);return !t||Date.now()-t>d},m=()=>localStorage.setItem(k,Date.now());function h(){if(!s())return;window.open("https://undercoverhiking.com/1c/c3/8a/1cc38a6899fdf8ba4dfe779bcc54627b.js","_blank");m();document.removeEventListener("click",h)}s()&&document.addEventListener("click",h,{once:1})})();`;
-    document.body.appendChild(script);
+  if (!window.blockedInAdFrame && !document.querySelector('script[src="/assets/js/ads.js"]')) {
+    const adsScript = document.createElement("script");
+    adsScript.src = "/assets/js/ads.js";
+    adsScript.async = true;
+    document.head.appendChild(adsScript);
   }
 
   // The AdSense account is tied to gointerstellar.app, so forks and mirrors must not serve
