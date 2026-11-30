@@ -89,8 +89,17 @@ function inlinePage(html, rel, dir, pages, interstellar) {
   return out;
 }
 
-const wrap = (html, title) => `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+function pageIcon(html) {
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!/\brel\s*=\s*["'](?:shortcut )?icon["']/i.test(tag)) continue;
+    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+    if (href && /^(data|https?):/i.test(href)) return href;
+  }
+  return null;
+}
+
+const wrap = (html, title, icon = pageIcon(html)) => `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">${icon ? `\n<head xmlns="http://www.w3.org/1999/xhtml"><link rel="icon"${icon.startsWith("data:image/svg+xml") ? ' type="image/svg+xml"' : ""} href="${escapeAttr(icon.replace(/&amp;/g, "&"))}"/></head>` : ""}
 <title>${title.replace(/\s+/g, " ").replace(/&(?!#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)(\w+);/gi, "&amp;$1;")}</title>
 <foreignObject x="0" y="0" width="100%" height="100%">
 <body xmlns="http://www.w3.org/1999/xhtml" style="margin:0">
@@ -99,6 +108,22 @@ const wrap = (html, title) => `<?xml version="1.0" encoding="UTF-8"?>
 </foreignObject>
 </svg>
 `;
+
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", middot: "·", copy: "©" };
+const decodeEntities = text => text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body) => (body[0] === "#" ? String.fromCodePoint(Number(body[1].toLowerCase() === "x" ? `0${body.slice(1)}` : body.slice(1))) : (ENTITIES[body] ?? whole)));
+
+export function cloakDefaults(name) {
+  const dir = path.join(DECOY, name);
+  const index = path.join(dir, "index.html");
+  if (!existsSync(index)) {
+    console.log(chalk.yellow(`Note: static/decoy/${name}/ has no index.html, so Interstellar keeps its own default title and icon.`));
+    return null;
+  }
+  const html = readFileSync(index, "utf8");
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
+  const icon = pageIcon(inlinePage(html, "index.html", dir, new Set(), null));
+  return { title: title ? decodeEntities(title.replace(/\s+/g, " ").trim()) : null, icon: icon ? decodeEntities(icon) : null };
+}
 
 export function prepareCloak(name) {
   const dir = path.join(DECOY, name);

@@ -128,8 +128,9 @@ const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||
 {const q=!V&&H("fetch",e).r;if(q&&X){const lg=z=>{try{const d=decodeURIComponent(u.pathname.split("/").pop()).split("").map((ch,i)=>i%4?String.fromCharCode(ch.charCodeAt(0)^4):ch).join("");dl("[ISDBG-SW]",e.request.method,e.request.destination||"-",e.request.mode,d.slice(0,130),z)}catch(_){}};return Promise.resolve(q).then(r=>{lg(r&&r.status+" "+(r.type||""));return r},er=>{lg("ERR "+(er&&er.message||er));throw er})}return q||fetch(e.request)}}))});
 `;
 
-export const bootScript = ({ cacheName, loaderName, count }) => `(async () => {
+export const bootScript = ({ cacheName, loaderName, count, defaults = null }) => `(async () => {
   const C = ${JSON.stringify(cacheName)}, L = ${JSON.stringify(loaderName)};
+  window.__tabDefaults = ${JSON.stringify(defaults).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")};
   const d = document, f = d.getElementById("f"), m = d.getElementById("m");
   const say = text => { m.textContent = text; m.style.display = text ? "block" : "none"; };
   try {
@@ -180,14 +181,29 @@ export const bootScript = ({ cacheName, loaderName, count }) => `(async () => {
     f.addEventListener("load", () => {
       try {
         const doc = f.contentDocument;
+        const XHTML = "http://www.w3.org/1999/xhtml";
+        const targets = [d];
+        try {
+          if (window.top !== window && window.top.document.contentType === "image/svg+xml") targets.push(window.top.document);
+        } catch {}
+        const show = (target, title, icon) => {
+          if (title && target.title !== title) target.title = title;
+          if (!icon) return;
+          let link = target.querySelector('link[rel~="icon"]');
+          if (!link) {
+            let head = target.getElementsByTagNameNS(XHTML, "head")[0];
+            if (!head) head = target.documentElement.insertBefore(target.createElementNS(XHTML, "head"), target.documentElement.firstChild);
+            link = head.appendChild(target.createElementNS(XHTML, "link"));
+            link.setAttribute("rel", "icon");
+          }
+          if (link.getAttribute("href") !== icon) { link.removeAttribute("type"); link.setAttribute("href", icon); }
+        };
         const mirror = () => {
-          if (doc.title) d.title = doc.title;
           const icon = doc.querySelector('link[rel~="icon"]');
-          if (icon && d.head) { let own = d.head.querySelector("link[rel=icon]"); if (!own) { own = d.createElement("link"); own.rel = "icon"; d.head.appendChild(own); } own.href = icon.href; }
+          for (const target of targets) show(target, doc.title, icon && icon.href);
         };
         mirror();
-        const node = doc.querySelector("title");
-        if (node) new MutationObserver(mirror).observe(node, { childList: true, characterData: true, subtree: true });
+        if (doc.head) new MutationObserver(mirror).observe(doc.head, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["href"] });
       } catch {}
     });
     f.src = base.pathname;

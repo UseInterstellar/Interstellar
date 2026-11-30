@@ -384,6 +384,17 @@ window.laceTitle = laceTitle;
 
 const NAV_HOMOGLYPHS = { a: "а", c: "с", e: "е", i: "і", k: "к", m: "м", o: "о", p: "р", s: "ѕ", t: "т", x: "х", y: "у" };
 
+function shippedTabDefaults() {
+  try {
+    for (let view = window; ; view = view.parent) {
+      if (view.__tabDefaults) return view.__tabDefaults;
+      if (view.parent === view) return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
 function obfuscateNav(text) {
   return [...text]
     .map(ch => {
@@ -434,12 +445,13 @@ document.addEventListener("DOMContentLoaded", () => {
   // Favicon and Name Logic.
   const icon = document.getElementById("tab-favicon");
   const title = document.getElementById("page-title");
-  const defaultTitle = title?.textContent ?? "";
-  const defaultIcon = icon?.getAttribute("href") ?? "";
+  const shipped = shippedTabDefaults();
+  const defaultTitle = shipped?.title || (title?.textContent ?? "");
+  const defaultIcon = shipped?.icon || (icon?.getAttribute("href") ?? "");
   function applyCloak() {
     const cloakName = store.get("CustomName") || store.get("name");
     const cloakIcon = store.get("CustomIcon") || store.get("icon");
-    if (title) title.textContent = laceTitle(cloakName || defaultTitle);
+    if (title) title.textContent = !cloakName && shipped?.title ? shipped.title : laceTitle(cloakName || defaultTitle);
     const safeIcon = cloakIcon ? reconstructSafeUrl(cloakIcon) : null;
     if (icon) icon.setAttribute("href", safeIcon || defaultIcon);
   }
