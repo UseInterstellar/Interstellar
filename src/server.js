@@ -53,7 +53,9 @@ async function startNodeServer() {
   const { default: express } = await import("express");
   const { default: basicAuth } = await import("express-basic-auth");
   const { mountMasqr } = await import("./Masqr.js");
-  console.log(chalk.yellow("🚀 Starting server..."));
+  const isLead = (process.env.NODE_APP_INSTANCE || "0") === "0";
+  const startupLog = isLead ? console.log : () => {};
+  startupLog(chalk.yellow("🚀 Starting server..."));
   const NETLIFY = process.argv.includes("--netlify");
 
   const require = createRequire(import.meta.url);
@@ -76,11 +78,11 @@ async function startNodeServer() {
   }
 
   const SERVE_DIR = vendorMap ? DIST_DIR : STATIC_DIR;
-  console.log(chalk.blue(`Serving from ${path.relative(root, SERVE_DIR)}/`));
+  startupLog(chalk.blue(`Serving from ${path.relative(root, SERVE_DIR)}/`));
   if (vendorMap) {
-    console.log(chalk.blue(`Build ${vendorMap.build}, proxy scope ${vendorMap.scopes.uv}, scramjet ${vendorMap.scopes.scramjet}`));
+    startupLog(chalk.blue(`Build ${vendorMap.build}, proxy scope ${vendorMap.scopes.uv}, scramjet ${vendorMap.scopes.scramjet}`));
   } else if (existsSync(DIST_DIR)) {
-    console.log(chalk.yellow("dist/ exists but has no .runtime/vendor-map.cjs, run `pnpm build`. Falling back to static/."));
+    startupLog(chalk.yellow("dist/ exists but has no .runtime/vendor-map.cjs, run `pnpm build`. Falling back to static/."));
   }
 
   const server = http.createServer();
@@ -113,23 +115,23 @@ async function startNodeServer() {
 
   wisp.options.hostname_blacklist = blockedSiteMatchers.length ? blockedSiteMatchers : null;
 
-  const filteringState = await setupFiltering({ wisp, filtering: config.filtering });
+  const filteringState = await setupFiltering({ wisp, filtering: config.filtering, log: startupLog });
   const blockVerdict = createBlockVerdict({ blocklist: blockedSiteMatchers, policy: filteringState.policy });
 
-  if (NETLIFY) console.log(chalk.yellow("Netlify preview: static files only (plus the /gh-games proxy, which Netlify does with _redirects). No Wisp, password protection or Masqr, as on a static host."));
+  if (NETLIFY) startupLog(chalk.yellow("Netlify preview: static files only (plus the /gh-games proxy, which Netlify does with _redirects). No Wisp, password protection or Masqr, as on a static host."));
 
   if (!NETLIFY && config.files?.enabled === true) {
-    if (process.env.VERCEL) console.log(chalk.yellow("config.files is not supported on Vercel (read-only, no long-running process), so /files is off."));
+    if (process.env.VERCEL) startupLog(chalk.yellow("config.files is not supported on Vercel (read-only, no long-running process), so /files is off."));
     else {
       const { mountPacks } = await import("./packs.js");
-      mountPacks(app, { root, checkHours: config.files.checkHours });
-      console.log(chalk.green("🗂️ App packs are served at /files/latest and /files/latest-lite"));
-      if (config.challenge !== false || config.masqr?.enabled) console.log(chalk.yellow("/files is public: password protection and Masqr do not apply to it."));
+      mountPacks(app, { root, checkHours: config.files.checkHours, build: isLead });
+      startupLog(chalk.green("🗂️ App packs are served at /files/latest and /files/latest-lite"));
+      if (config.challenge !== false || config.masqr?.enabled) startupLog(chalk.yellow("/files is public: password protection and Masqr do not apply to it."));
     }
   }
 
   if (!NETLIFY && config.challenge !== false) {
-    console.log(chalk.green("🔒 Password protection is enabled."));
+    startupLog(chalk.green("🔒 Password protection is enabled."));
     app.use(basicAuth({ users: config.users, challenge: true }));
   }
 
@@ -145,14 +147,14 @@ async function startNodeServer() {
       secureCookie: config.masqr.secureCookie !== false,
       sessionMs: (config.masqr.sessionDays ?? 30) * 24 * 60 * 60 * 1000,
     });
-    console.log(chalk.green("🔑 Masqr gate is enabled"));
+    startupLog(chalk.green("🔑 Masqr gate is enabled"));
   }
 
   mountGhGames(app);
 
   const useAssetCache = cacheEnabled && Boolean(vendorMap?.build);
   if (cacheEnabled) {
-    console.log(useAssetCache ? chalk.green("📦 Asset caching is enabled (assets cached until the HTML changes)") : chalk.yellow("config.cache.enabled is set but this is not a dist build, so caching is off. Run `pnpm build`."));
+    startupLog(useAssetCache ? chalk.green("📦 Asset caching is enabled (assets cached until the HTML changes)") : chalk.yellow("config.cache.enabled is set but this is not a dist build, so caching is off. Run `pnpm build`."));
   }
   const buildMarker = useAssetCache ? BUILD_MARKER : null;
 
@@ -241,7 +243,7 @@ async function startNodeServer() {
   });
 
   server.on("listening", () => {
-    console.log(chalk.green(`🌍 Server is running on http://localhost:${PORT}`));
+    startupLog(chalk.green(`🌍 Server is running on http://localhost:${PORT}`));
   });
 
   server.listen({ port: PORT });

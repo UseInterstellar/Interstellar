@@ -6,7 +6,7 @@ import chalk from "chalk";
 const ROUTES = { "/files/latest": "latest.bin", "/files/latest-lite": "latest-lite.bin" };
 const BUILD_LIMIT = 20 * 60 * 1000;
 
-export function mountPacks(app, { root, checkHours = 24 }) {
+export function mountPacks(app, { root, checkHours = 24, build = true }) {
   const directory = path.join(root, ".packs");
 
   for (const [route, file] of Object.entries(ROUTES)) {
@@ -17,6 +17,8 @@ export function mountPacks(app, { root, checkHours = 24 }) {
       res.type("application/octet-stream").sendFile(full, { dotfiles: "allow", cacheControl: false });
     });
   }
+
+  if (!build) return;
 
   let running = null;
   const check = () => {
