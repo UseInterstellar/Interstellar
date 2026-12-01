@@ -7,8 +7,10 @@ import vm from "node:vm";
 import { gzipSync } from "node:zlib";
 import chalk from "chalk";
 import "dotenv/config";
+import JavaScriptObfuscator from "javascript-obfuscator";
 import mime from "mime";
 import sharp from "sharp";
+import { minify } from "terser";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKIP = new Set(["__IB__/block.html", "_headers", "_redirects", ".assetsignore"]);
@@ -134,7 +136,7 @@ function parseRedirects(distDir) {
 const DEBUG_NAV = process.argv.includes("--debug-nav")
   ? "(function(){var t0=Date.now(),L=function(){try{console.log.apply(console,[\"[ISDBG]\",Date.now()-t0].concat([].slice.call(arguments)))}catch(e){}},d=0;try{for(var x=window;x!==x.parent;x=x.parent)d++}catch(e){}var H=function(){try{return location.href.slice(-70)}catch(e){return\"?\"}};L(\"doc-v3\",\"depth\",d,H());addEventListener(\"beforeunload\",function(){L(\"unload\",\"depth\",d,H())});if(window.navigation)navigation.addEventListener(\"navigate\",function(e){L(\"navigate\",e.navigationType,e.destination.url.slice(-70),\"user\",e.userInitiated)});document.addEventListener(\"load\",function(e){var f=e.target;if(f&&f.tagName===\"IFRAME\"){var h=\"?\";try{h=f.contentWindow.location.href.slice(-70)}catch(z){h=\"(x-origin)\"}L(\"iframe-load\",(f.className||\"\").slice(0,20),(f.getAttribute(\"src\")||\"\").slice(-60),h)}},true);new MutationObserver(function(m){m.forEach(function(r){if(r.attributeName===\"src\"){L(\"src-set\",(r.target.getAttribute(\"src\")||\"\").slice(-70))}if(r.type===\"childList\"){r.addedNodes.forEach(function(n){if(n.tagName===\"IFRAME\")L(\"iframe-added\",(n.getAttribute(\"src\")||\"\").slice(-70))})}})}).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:[\"src\"]});var seen=new WeakSet(),cnt=0,walk=function(w,dp,path){try{var fs=w.document.querySelectorAll(\"iframe,frame\");for(var i=0;i<fs.length;i++){var f=fs[i];if(!seen.has(f)){seen.add(f);if(++cnt<=40){var src=\"\";try{src=(f.getAttribute(\"src\")||\"\").slice(-80)}catch(z){}var host=\"\";try{host=f.contentWindow.location.href.slice(-50)}catch(z){host=\"(x)\"}L(\"nested-frame\",\"d\"+dp,\"id=\"+(f.id||\"\").slice(0,20),\"cls=\"+(f.className||\"\").slice(0,20),\"src=\"+src,\"now=\"+host,\"in=\"+path)}}try{walk(f.contentWindow,dp+1,(f.getAttribute(\"src\")||\"\").slice(-30))}catch(z){}}}catch(e){}};setInterval(function(){walk(window,1,\"host\")},200);var last={},c2=0,w2=function(w,p){try{var t=w.performance.timeOrigin;if(last[p]!==t){last[p]=t;if(++c2<=60)L(\"doc-new\",\"p=\"+p,w.location.href.slice(-70),\"rs=\"+w.document.readyState,\"kids=\"+w.length)}for(var i=0;i<w.length;i++)w2(w[i],p+\".\"+i)}catch(e){}};setInterval(function(){w2(window,\"t\")},30);if(navigator.serviceWorker){navigator.serviceWorker.addEventListener(\"message\",function(e){if(e.data&&e.data.isdbg)L.apply(null,e.data.isdbg)});try{navigator.serviceWorker.startMessages()}catch(z){}}})();"
   : "";
-const loaderSource = ({ cacheName, known = null, rules = [], origName = null, smallEdition = false }) => `const P=${JSON.stringify(PLACEHOLDER)},D=new URL(".",location.href).pathname.slice(0,-1),K=new Set(${JSON.stringify(known ?? [])}),Q=${JSON.stringify(rules.map(r => r[0]))},C=${JSON.stringify(cacheName)},T={},V=new URL(registration.scope).pathname==D+"/",A=self.addEventListener.bind(self);
+const loaderSource = ({ cacheName, origName = null, smallEdition = false }) => `const P=${JSON.stringify(PLACEHOLDER)},D=new URL(".",location.href).pathname.slice(0,-1),C=${JSON.stringify(cacheName)},T={},V=new URL(registration.scope).pathname==D+"/",A=self.addEventListener.bind(self);
 self.__B=D;const X=${JSON.stringify(DEBUG_NAV)},dl=(...a)=>{try{clients.matchAll({includeUncontrolled:true}).then(cs=>cs.forEach(c=>c.postMessage({isdbg:a})))}catch(_){}};
 self.addEventListener=(t,f,o)=>/^(fetch|message|install|activate)$/.test(t)?(T[t]??=[]).push(f):A(t,f,o);
 const k=n=>n.startsWith(D+"/")?P+n.slice(D.length):null,tx=t=>t.split(P).join(D),M=new Map();
@@ -142,7 +144,7 @@ let ORIG,LITE;const RG=()=>"(function(){var s=navigator.serviceWorker;if(!s||!s.
 const inj=t=>{const s="<script>self.__B="+JSON.stringify(D)+";"+(LITE?"self.__lite=1;":"")+RG()+X+"</script>",i=t.toLowerCase().indexOf("<head"),j=i<0?-1:t.indexOf(">",i);return j<0?s+t:t.slice(0,j+1)+s+t.slice(j+1)};
 const out=async(h,key)=>{const ct=h.headers.get("content-type")||"";if(!/text|javascript|json|xml|svg/.test(ct))return h;let t=M.get(key);if(t==null){t=tx(await h.text());if(ct.includes("html"))t=inj(t);M.set(key,t)}return new Response(t,{status:h.status,headers:{"content-type":ct}})};
 const R=(async()=>{const c=await caches.open(C),x=async p=>tx(await(await c.match(p)).text()),m=JSON.parse(await(await c.match("/__sw")).text()),F={};
-const info=${known ? JSON.stringify({ o: origName, s: smallEdition ? 1 : 0 }) : 'JSON.parse(await(await c.match("/__meta")).text())'};ORIG=info.o;LITE=info.s;
+const info=${origName !== null ? JSON.stringify({ o: origName, s: smallEdition ? 1 : 0 }) : 'JSON.parse(await(await c.match("/__meta")).text())'};ORIG=info.o;LITE=info.s;
 if(!V){const nf=self.fetch.bind(self);self.fetch=async(r,o)=>{try{const u=new URL(typeof r=="string"?r:r.url,location.href),y=u.origin==location.origin?k(decodeURIComponent(u.pathname)):null;if(y!=null&&((o&&o.method)||(r&&r.method)||"GET")=="GET"){const h=await c.match(y,{ignoreSearch:true});if(h)return out(h,y)}}catch(_){}return nf(r,o)};await Promise.all(m.i.map(async p=>F[p]=await x(p)));
 self.importScripts=(...u)=>u.forEach(p=>(0,eval)(F[k(new URL(p,location).pathname)]));
 (0,eval)(m.c)}return{c,r:m.r}})();
@@ -151,7 +153,7 @@ A("install",e=>e.waitUntil(V?skipWaiting():R.then(()=>Promise.all(H("install",e)
 A("activate",e=>e.waitUntil(V?clients.claim():R.then(()=>Promise.all(H("activate",e).w))));
 A("message",e=>{if(X&&!V){try{dl("[ISDBG-SW] msg",Object.keys(e.data||{}).join(",").slice(0,80))}catch(_){}}e.waitUntil(R.then(()=>H("message",e).w))});
 A("fetch",e=>{const u=new URL(e.request.url),n=decodeURIComponent(u.pathname),y=k(n),own=u.origin==location.origin&&e.request.method=="GET"&&y!=null,top=e.request.destination=="document"&&n==D+"/";
-if(V&&(!own||top${known ? '||!(K.has(y)||Q.some(f=>f.endsWith("*")?y.startsWith(f.slice(0,-1)):y==f))' : ""}))return;
+if(V&&(!own||top))return;
 e.respondWith(R.then(async({c,r})=>{if(own&&!top){let p=y;
 for(const[f,t]of r){const s=f.endsWith("*");if(s?p.startsWith(f.slice(0,-1)):p==f){const g=t.replace(":splat",s?p.slice(f.length-1):"");if(/^https?:/.test(g))return fetch(g);p=g;break}}
 const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||await c.match(w+".html")||await c.match(w+"/index.html");if(h&&e.request.destination=="script"&&/wasm/.test(h.headers.get("content-type")||"")){const b=new Uint8Array(await h.arrayBuffer());let s="";for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return new Response("if('document' in self&&document.currentScript){document.currentScript.remove()}self.WASM='"+btoa(s)+"';",{headers:{"content-type":"text/javascript"}})}if(h)return out(h,p)}
@@ -415,13 +417,6 @@ export async function packDist({ distDir, smallEdition = false, describe = false
     for (const host of hosts) if (text.includes(host)) fail(`Wisp host ${host} is readable in ${entry.path}`);
   }
 
-  const known = new Set();
-  for (const entry of entries) {
-    const q = entry.path;
-    known.add(q);
-    if (q.endsWith(".html")) known.add(q.slice(0, -5));
-    if (q.endsWith("/index.html")) { known.add(q.slice(0, -10)); known.add(q.slice(0, -11)); }
-  }
   let offset = 0;
   const index = entries.map(entry => {
     const row = [entry.path, entry.type, offset, entry.data.length];
@@ -433,10 +428,34 @@ export async function packDist({ distDir, smallEdition = false, describe = false
   sizeField.writeUInt32LE(head.length);
   const packed = gzipSync(Buffer.concat([sizeField, head, ...entries.map(entry => entry.data)]), { level: 9 });
 
-  return { packed, count: entries.length, known: [...known].filter(q => q !== "/__sw"), rules: parseRedirects(distDir), loaderName, buildId };
+  return { packed, count: entries.length, loaderName, buildId };
 }
 
 const hashedName = (name, source) => name.replace(/\.js$/, `-${createHash("sha256").update(source).digest("hex").slice(0, 6)}.js`);
+
+async function obfuscateLoader(source) {
+  const minified = await minify(source, { compress: { drop_console: false, passes: 2 }, mangle: true, format: { comments: false } });
+  if (!minified.code) fail("terser returned empty output for the loader");
+  return JavaScriptObfuscator.obfuscate(minified.code, {
+    identifiersPrefix: `_${createHash("sha1").update(source).digest("hex").slice(0, 8)}_`,
+    compact: true,
+    controlFlowFlattening: true,
+    controlFlowFlatteningThreshold: 0.5,
+    deadCodeInjection: false,
+    debugProtection: false,
+    disableConsoleOutput: false,
+    identifierNamesGenerator: "mangled-shuffled",
+    renameGlobals: false,
+    selfDefending: false,
+    splitStrings: true,
+    splitStringsChunkLength: 5,
+    stringArray: true,
+    stringArrayEncoding: ["base64"],
+    stringArrayThreshold: 1,
+    transformObjectKeys: true,
+    unicodeEscapeSequence: false,
+  }).getObfuscatedCode();
+}
 
 export async function buildSingleFile({ kind, wrap, outSub }) {
   LABEL = `build-${kind}`;
@@ -451,7 +470,7 @@ export async function buildSingleFile({ kind, wrap, outSub }) {
     const external = externalClient(smallEdition);
     const id = randomBytes(4).toString("hex");
     const cacheName = `isv-x${id}`;
-    const loader = loaderSource({ cacheName });
+    const loader = await obfuscateLoader(loaderSource({ cacheName }));
     result = { cacheName, loader, publishedLoader: hashedName(`${pickName(outDir, "js").split("-")[0]}.${id}.js`, loader), external, count: 0 };
   } else {
     if (!process.argv.includes("--no-build")) {
@@ -460,7 +479,7 @@ export async function buildSingleFile({ kind, wrap, outSub }) {
     }
     const pack = await packDist({ distDir: path.join(ROOT, "dist"), smallEdition });
     const cacheName = `isv-${pack.buildId}${smallEdition ? "s" : ""}`;
-    const loader = loaderSource({ cacheName, known: pack.known, rules: pack.rules, origName: pack.loaderName, smallEdition });
+    const loader = await obfuscateLoader(loaderSource({ cacheName, origName: pack.loaderName, smallEdition }));
     result = { cacheName, loader, publishedLoader: hashedName(pack.loaderName, loader), external: null, count: pack.count, packed: pack.packed };
   }
   const { cacheName, loader, publishedLoader, external, count, packed } = result;
