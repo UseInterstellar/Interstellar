@@ -213,6 +213,32 @@ function triggerMatches(value, trigger) {
 
 function triggerClientScript(length) {
   return `(() => {
+    // Once signed in, the site opens in a frame over this page, so the address stays the same and nothing reloads.
+    const enter = () => {
+      const frame = document.createElement("iframe");
+      frame.allow = "fullscreen; autoplay; clipboard-read; clipboard-write; microphone; camera; encrypted-media; gamepad";
+      frame.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:0;margin:0;z-index:2147483647;background:#000";
+      frame.src = "/";
+      document.body.replaceChildren(frame);
+      document.documentElement.style.cssText = "margin:0;width:100%;height:100%;overflow:hidden";
+      document.body.style.cssText = "margin:0;width:100%;height:100%;overflow:hidden";
+      frame.focus();
+    };
+    window.enterSite = enter;
+    document.addEventListener("submit", async event => {
+      const form = event.target;
+      const field = form.elements?.namedItem("q");
+      if (!field || form.method !== "post" || new URL(form.action, location.href).pathname !== "${SEARCH_PATH}") return;
+      event.preventDefault();
+      try {
+        const response = await fetch("${SEARCH_PATH}", { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" }, body: new URLSearchParams({ q: field.value }) });
+        const result = await response.json();
+        if (result.ok) enter();
+        else window.location.assign(result.url);
+      } catch {
+        form.submit();
+      }
+    }, true);
     const expectedLength = ${length};
     if (!Number.isInteger(expectedLength) || expectedLength < 1) return;
     let typed = "";
@@ -230,7 +256,7 @@ function triggerClientScript(length) {
           headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
           body: new URLSearchParams({ trigger }),
         });
-        if (response.ok) window.location.reload();
+        if (response.ok) enter();
       } catch {
       } finally {
         sending = false;
@@ -345,13 +371,16 @@ export function mountMasqr(app, { decoyBase, decoySet = "default", secureCookie 
     res.setHeader("Cache-Control", "no-store");
     if (!gated(req)) return next();
     const query = String(req.body?.q ?? "");
+    // The injected script asks for JSON so it can stay on the page; a plain form post is still redirected.
+    const wantsJson = req.get("accept") === "application/json";
+    const send = url => (wantsJson ? res.json({ url }) : res.redirect(303, url));
     if (triggerMatches(query, searchTriggerFor(req))) {
       setSession(res);
-      return res.redirect(303, "/");
+      return wantsJson ? res.json({ ok: true }) : res.redirect(303, "/");
     }
     const target = searchRedirectFor(req);
-    if (!query || !target) return res.redirect(303, "/");
-    return res.redirect(303, `${target}${encodeURIComponent(query)}`);
+    if (!query || !target) return send("/");
+    return send(`${target}${encodeURIComponent(query)}`);
   });
 
   app.post(LOGIN_PATH, express.urlencoded({ extended: false, limit: "1kb" }), (req, res, next) => {

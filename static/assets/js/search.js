@@ -153,6 +153,7 @@ function blockPageUrl(url, verdict) {
 window.blockPages = { check: checkBlocked, pageUrl: blockPageUrl };
 
 async function navigate(value, path, proxyOverride) {
+  window.announceWispTest?.();
   await waitForServiceWorker();
   if (window.__settled) await window.__settled();
 
@@ -375,6 +376,28 @@ function isValidUrl(val = "") {
   }
 
   let activeConnection = null;
+  let choosingServer = true;
+  let notice = null;
+
+  window.announceWispTest = () => {
+    const form = document.getElementById("search-form");
+    if (!form || notice || !choosingServer || !BUILT_WISP || customWispUrl() || !window.__ready) return;
+    notice = document.createElement("p");
+    notice.textContent = `Testing wi${String.fromCharCode(0x455)}p servers...`;
+    notice.setAttribute("role", "status");
+    if (isTabsPage()) {
+      const box = form.getBoundingClientRect();
+      notice.style.cssText = `position:fixed;z-index:2147483647;top:${box.bottom + 8}px;left:${box.left + box.width / 2}px;transform:translateX(-50%);margin:0;padding:6px 14px;border-radius:999px;background:#222;color:#fff;font:13px sans-serif;white-space:nowrap;pointer-events:none`;
+      document.body.appendChild(notice);
+    } else {
+      notice.style.cssText = "margin:0 0 8px;text-align:center;font:14px sans-serif;color:var(--text, #fff)";
+      form.parentElement.insertBefore(notice, form);
+    }
+    window.__ready.finally(() => {
+      notice?.remove();
+      notice = null;
+    });
+  };
   let activeWisp = null;
   let lastFailover = 0;
   let failoverRunning = false;
@@ -433,6 +456,8 @@ function isValidUrl(val = "") {
       await init();
     } catch (error) {
       console.error("Scramjet transport failed to start:", error);
+    } finally {
+      choosingServer = false;
     }
   }
 

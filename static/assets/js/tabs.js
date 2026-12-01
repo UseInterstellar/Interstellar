@@ -357,6 +357,7 @@ window.addEventListener("load", () => {
   }
 
   async function navigateFrame(frame, url) {
+    window.announceWispTest?.();
     if (window.__settled) await window.__settled();
     const verdict = await window.blockPages.check(url);
     if (verdict) {
@@ -630,7 +631,9 @@ document.addEventListener("DOMContentLoaded", () => {
     dragTab = null;
   });
 
-  createNewTab(takeHandoffUrl());
+  const handoff = takeHandoffUrl();
+  createNewTab(handoff);
+  if (handoff) window.announceWispTest?.();
 });
 
 if (navigator.userAgent.includes("Chrome")) {
