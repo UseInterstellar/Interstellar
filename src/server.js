@@ -118,6 +118,16 @@ async function startNodeServer() {
 
   if (NETLIFY) console.log(chalk.yellow("Netlify preview: static files only (plus the /gh-games proxy, which Netlify does with _redirects). No Wisp, password protection or Masqr, as on a static host."));
 
+  if (!NETLIFY && config.files?.enabled === true) {
+    if (process.env.VERCEL) console.log(chalk.yellow("config.files is not supported on Vercel (read-only, no long-running process), so /files is off."));
+    else {
+      const { mountPacks } = await import("./packs.js");
+      mountPacks(app, { root, checkHours: config.files.checkHours });
+      console.log(chalk.green("🗂️ App packs are served at /files/latest and /files/latest-lite"));
+      if (config.challenge !== false || config.masqr?.enabled) console.log(chalk.yellow("/files is public: password protection and Masqr do not apply to it."));
+    }
+  }
+
   if (!NETLIFY && config.challenge !== false) {
     console.log(chalk.green("🔒 Password protection is enabled."));
     app.use(basicAuth({ users: config.users, challenge: true }));

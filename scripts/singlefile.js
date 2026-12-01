@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,6 @@ import mime from "mime";
 import sharp from "sharp";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
 const SKIP = new Set(["__IB__/block.html", "_headers", "_redirects", ".assetsignore"]);
 const PLACEHOLDER = "/__IB__";
 const MAX_RECOMMENDED = 20 * 1024 * 1024;
@@ -38,6 +37,36 @@ function wispHosts() {
   return [...hosts];
 }
 
+const PACK_BASE = "https://gointerstellar.app/files/";
+
+function wispList(variable) {
+  return (process.env[variable] ?? "")
+    .split(",")
+    .map(entry => entry.trim())
+    .filter(Boolean)
+    .map(entry => {
+      const url = new URL(/^wss?:\/\//i.test(entry) ? entry : `wss://${entry}`);
+      if (!url.pathname.endsWith("/")) fail(`${variable}: the path of "${entry}" must end with "/"`);
+      return url.href;
+    });
+}
+
+function externalClient(small) {
+  const base = process.env.PACK_BASE || PACK_BASE;
+  const address = new URL(small ? "latest-lite" : "latest", base).href;
+  const single = wispList("WISP_URL");
+  const preferred = single.length ? single : wispList("WISP_PREFERRED");
+  const fallback = single.length ? [] : wispList("WISP_FALLBACK").filter(url => !preferred.includes(url));
+  const key = randomBytes(32);
+  const source = Buffer.from(JSON.stringify({ u: address, p: preferred, f: fallback })).map((byte, i) => byte ^ key[i % key.length]);
+  const transport = readFileSync(path.join(ROOT, "node_modules", "@mercuryworkshop", "epoxy-transport", "dist", "index.mjs"));
+  return {
+    url: address,
+    payload: gzipSync(transport, { level: 9 }).toString("base64"),
+    boot: { source: Buffer.from(source).toString("base64"), key: key.toString("base64") },
+  };
+}
+
 function walk(dir, base = dir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -61,7 +90,7 @@ function pickName(outDir, ext) {
   return fail("could not find an unused name");
 }
 
-function discoverImports(swName, code) {
+function discoverImports(distDir, swName, code) {
   const href = `https://svg.invalid/${swName}`;
   const imports = [];
   const scope = {};
@@ -80,7 +109,7 @@ function discoverImports(swName, code) {
     for (const url of urls) {
       const pathname = new URL(url, href).pathname;
       imports.push(pathname);
-      vm.runInContext(readFileSync(path.join(DIST, pathname), "utf8"), ctx, { filename: pathname });
+      vm.runInContext(readFileSync(path.join(distDir, pathname), "utf8"), ctx, { filename: pathname });
     }
   };
   try {
@@ -92,8 +121,8 @@ function discoverImports(swName, code) {
   return imports;
 }
 
-function parseRedirects() {
-  const file = path.join(DIST, "_redirects");
+function parseRedirects(distDir) {
+  const file = path.join(distDir, "_redirects");
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8")
     .split(/\r?\n/)
@@ -105,14 +134,15 @@ function parseRedirects() {
 const DEBUG_NAV = process.argv.includes("--debug-nav")
   ? "(function(){var t0=Date.now(),L=function(){try{console.log.apply(console,[\"[ISDBG]\",Date.now()-t0].concat([].slice.call(arguments)))}catch(e){}},d=0;try{for(var x=window;x!==x.parent;x=x.parent)d++}catch(e){}var H=function(){try{return location.href.slice(-70)}catch(e){return\"?\"}};L(\"doc-v3\",\"depth\",d,H());addEventListener(\"beforeunload\",function(){L(\"unload\",\"depth\",d,H())});if(window.navigation)navigation.addEventListener(\"navigate\",function(e){L(\"navigate\",e.navigationType,e.destination.url.slice(-70),\"user\",e.userInitiated)});document.addEventListener(\"load\",function(e){var f=e.target;if(f&&f.tagName===\"IFRAME\"){var h=\"?\";try{h=f.contentWindow.location.href.slice(-70)}catch(z){h=\"(x-origin)\"}L(\"iframe-load\",(f.className||\"\").slice(0,20),(f.getAttribute(\"src\")||\"\").slice(-60),h)}},true);new MutationObserver(function(m){m.forEach(function(r){if(r.attributeName===\"src\"){L(\"src-set\",(r.target.getAttribute(\"src\")||\"\").slice(-70))}if(r.type===\"childList\"){r.addedNodes.forEach(function(n){if(n.tagName===\"IFRAME\")L(\"iframe-added\",(n.getAttribute(\"src\")||\"\").slice(-70))})}})}).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:[\"src\"]});var seen=new WeakSet(),cnt=0,walk=function(w,dp,path){try{var fs=w.document.querySelectorAll(\"iframe,frame\");for(var i=0;i<fs.length;i++){var f=fs[i];if(!seen.has(f)){seen.add(f);if(++cnt<=40){var src=\"\";try{src=(f.getAttribute(\"src\")||\"\").slice(-80)}catch(z){}var host=\"\";try{host=f.contentWindow.location.href.slice(-50)}catch(z){host=\"(x)\"}L(\"nested-frame\",\"d\"+dp,\"id=\"+(f.id||\"\").slice(0,20),\"cls=\"+(f.className||\"\").slice(0,20),\"src=\"+src,\"now=\"+host,\"in=\"+path)}}try{walk(f.contentWindow,dp+1,(f.getAttribute(\"src\")||\"\").slice(-30))}catch(z){}}}catch(e){}};setInterval(function(){walk(window,1,\"host\")},200);var last={},c2=0,w2=function(w,p){try{var t=w.performance.timeOrigin;if(last[p]!==t){last[p]=t;if(++c2<=60)L(\"doc-new\",\"p=\"+p,w.location.href.slice(-70),\"rs=\"+w.document.readyState,\"kids=\"+w.length)}for(var i=0;i<w.length;i++)w2(w[i],p+\".\"+i)}catch(e){}};setInterval(function(){w2(window,\"t\")},30);if(navigator.serviceWorker){navigator.serviceWorker.addEventListener(\"message\",function(e){if(e.data&&e.data.isdbg)L.apply(null,e.data.isdbg)});try{navigator.serviceWorker.startMessages()}catch(z){}}})();"
   : "";
-const loaderSource = (cacheName, known, rules, origName) => `const P=${JSON.stringify(PLACEHOLDER)},D=new URL(".",location.href).pathname.slice(0,-1),K=new Set(${JSON.stringify(known)}),Q=${JSON.stringify(rules.map(r => r[0]))},C=${JSON.stringify(cacheName)},T={},V=new URL(registration.scope).pathname==D+"/",A=self.addEventListener.bind(self);
+const loaderSource = ({ cacheName, known = null, rules = [], origName = null, smallEdition = false }) => `const P=${JSON.stringify(PLACEHOLDER)},D=new URL(".",location.href).pathname.slice(0,-1),K=new Set(${JSON.stringify(known ?? [])}),Q=${JSON.stringify(rules.map(r => r[0]))},C=${JSON.stringify(cacheName)},T={},V=new URL(registration.scope).pathname==D+"/",A=self.addEventListener.bind(self);
 self.__B=D;const X=${JSON.stringify(DEBUG_NAV)},dl=(...a)=>{try{clients.matchAll({includeUncontrolled:true}).then(cs=>cs.forEach(c=>c.postMessage({isdbg:a})))}catch(_){}};
 self.addEventListener=(t,f,o)=>/^(fetch|message|install|activate)$/.test(t)?(T[t]??=[]).push(f):A(t,f,o);
 const k=n=>n.startsWith(D+"/")?P+n.slice(D.length):null,tx=t=>t.split(P).join(D),M=new Map();
-const RG="(function(){var s=navigator.serviceWorker;if(!s||!s.register)return;var r=s.register,O="+JSON.stringify(D+"/"+${JSON.stringify(origName)})+",N="+JSON.stringify(location.pathname)+";s.register=function(u,o){try{var a=new URL(u,location.href);if(a.origin===location.origin&&a.pathname===O)u=N}catch(e){}return r.call(s,u,o)}})();";
-const inj=t=>{const s="<script>self.__B="+JSON.stringify(D)+";"+RG+X+"</script>",i=t.toLowerCase().indexOf("<head"),j=i<0?-1:t.indexOf(">",i);return j<0?s+t:t.slice(0,j+1)+s+t.slice(j+1)};
+let ORIG,LITE;const RG=()=>"(function(){var s=navigator.serviceWorker;if(!s||!s.register)return;var r=s.register,O="+JSON.stringify(D+"/"+ORIG)+",N="+JSON.stringify(location.pathname)+";s.register=function(u,o){try{var a=new URL(u,location.href);if(a.origin===location.origin&&a.pathname===O)u=N}catch(e){}return r.call(s,u,o)}})();";
+const inj=t=>{const s="<script>self.__B="+JSON.stringify(D)+";"+(LITE?"self.__lite=1;":"")+RG()+X+"</script>",i=t.toLowerCase().indexOf("<head"),j=i<0?-1:t.indexOf(">",i);return j<0?s+t:t.slice(0,j+1)+s+t.slice(j+1)};
 const out=async(h,key)=>{const ct=h.headers.get("content-type")||"";if(!/text|javascript|json|xml|svg/.test(ct))return h;let t=M.get(key);if(t==null){t=tx(await h.text());if(ct.includes("html"))t=inj(t);M.set(key,t)}return new Response(t,{status:h.status,headers:{"content-type":ct}})};
 const R=(async()=>{const c=await caches.open(C),x=async p=>tx(await(await c.match(p)).text()),m=JSON.parse(await(await c.match("/__sw")).text()),F={};
+const info=${known ? JSON.stringify({ o: origName, s: smallEdition ? 1 : 0 }) : 'JSON.parse(await(await c.match("/__meta")).text())'};ORIG=info.o;LITE=info.s;
 if(!V){const nf=self.fetch.bind(self);self.fetch=async(r,o)=>{try{const u=new URL(typeof r=="string"?r:r.url,location.href),y=u.origin==location.origin?k(decodeURIComponent(u.pathname)):null;if(y!=null&&((o&&o.method)||(r&&r.method)||"GET")=="GET"){const h=await c.match(y,{ignoreSearch:true});if(h)return out(h,y)}}catch(_){}return nf(r,o)};await Promise.all(m.i.map(async p=>F[p]=await x(p)));
 self.importScripts=(...u)=>u.forEach(p=>(0,eval)(F[k(new URL(p,location).pathname)]));
 (0,eval)(m.c)}return{c,r:m.r}})();
@@ -121,41 +151,105 @@ A("install",e=>e.waitUntil(V?skipWaiting():R.then(()=>Promise.all(H("install",e)
 A("activate",e=>e.waitUntil(V?clients.claim():R.then(()=>Promise.all(H("activate",e).w))));
 A("message",e=>{if(X&&!V){try{dl("[ISDBG-SW] msg",Object.keys(e.data||{}).join(",").slice(0,80))}catch(_){}}e.waitUntil(R.then(()=>H("message",e).w))});
 A("fetch",e=>{const u=new URL(e.request.url),n=decodeURIComponent(u.pathname),y=k(n),own=u.origin==location.origin&&e.request.method=="GET"&&y!=null,top=e.request.destination=="document"&&n==D+"/";
-if(V&&(!own||top||!(K.has(y)||Q.some(f=>f.endsWith("*")?y.startsWith(f.slice(0,-1)):y==f))))return;
+if(V&&(!own||top${known ? '||!(K.has(y)||Q.some(f=>f.endsWith("*")?y.startsWith(f.slice(0,-1)):y==f))' : ""}))return;
 e.respondWith(R.then(async({c,r})=>{if(own&&!top){let p=y;
 for(const[f,t]of r){const s=f.endsWith("*");if(s?p.startsWith(f.slice(0,-1)):p==f){const g=t.replace(":splat",s?p.slice(f.length-1):"");if(/^https?:/.test(g))return fetch(g);p=g;break}}
 const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||await c.match(w+".html")||await c.match(w+"/index.html");if(h&&e.request.destination=="script"&&/wasm/.test(h.headers.get("content-type")||"")){const b=new Uint8Array(await h.arrayBuffer());let s="";for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return new Response("if('document' in self&&document.currentScript){document.currentScript.remove()}self.WASM='"+btoa(s)+"';",{headers:{"content-type":"text/javascript"}})}if(h)return out(h,p)}
 {const q=!V&&H("fetch",e).r;if(q&&X){const lg=z=>{try{const d=decodeURIComponent(u.pathname.split("/").pop()).split("").map((ch,i)=>i%4?String.fromCharCode(ch.charCodeAt(0)^4):ch).join("");dl("[ISDBG-SW]",e.request.method,e.request.destination||"-",e.request.mode,d.slice(0,130),z)}catch(_){}};return Promise.resolve(q).then(r=>{lg(r&&r.status+" "+(r.type||""));return r},er=>{lg("ERR "+(er&&er.message||er));throw er})}return q||fetch(e.request)}}))});
 `;
 
-export const bootScript = ({ cacheName, loaderName, count, defaults = null }) => `(async () => {
+const MAX_PACK = 64 * 1024 * 1024;
+const downloadScript = ({ source, key }) => `
+  const download = async () => {
+    const unbase = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+    const key = unbase(${JSON.stringify(key)});
+    const from = JSON.parse(new TextDecoder().decode(unbase(${JSON.stringify(source)}).map((b, i) => b ^ key[i % key.length])));
+    const code = await new Response(new Blob([unbase(d.getElementById("p").textContent.trim())]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    const moduleUrl = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    const Transport = (await import(moduleUrl)).default;
+    URL.revokeObjectURL(moduleUrl);
+    const within = (promise, ms, what) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(what + " timed out")), ms);
+      promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+    });
+    // The transport hands headers over as an object (a value may be a list) or as name/value pairs.
+    const headerOf = (response, wanted) => {
+      const headers = response.headers || {};
+      const hit = (Array.isArray(headers) ? headers : Object.entries(headers)).find(pair => String(pair[0]).toLowerCase() === wanted);
+      return hit ? [].concat(hit[1])[0] : null;
+    };
+    const shuffle = list => list.map(item => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(pair => pair[1]);
+    const servers = [...shuffle(from.p), ...shuffle(from.f)].slice(0, 10);
+    let last = "no servers";
+    for (let n = 0; n < servers.length; n++) {
+      say("Downloading..." + (n ? " (server " + (n + 1) + ")" : ""));
+      let status = 0;
+      try {
+        const transport = new Transport({ wisp: servers[n] });
+        await within(transport.init(), 15000, "Connecting");
+        let url = new URL(from.u), response;
+        for (let hop = 0; hop < 4; hop++) {
+          response = await within(transport.request(url, "GET", null, [], undefined), 20000, "The request");
+          if (response.status < 300 || response.status > 399) break;
+          const next = headerOf(response, "location");
+          if (!next) break;
+          url = new URL(next, url);
+        }
+        status = response.status;
+        if (status !== 200) throw new Error("the website answered " + status);
+        const length = Number(headerOf(response, "content-length")) || 0;
+        const reader = response.body.getReader();
+        const chunks = [];
+        let got = 0;
+        for (;;) {
+          const part = await within(reader.read(), 30000, "The download");
+          if (part.done) break;
+          chunks.push(part.value);
+          got += part.value.length;
+          if (got > ${MAX_PACK}) throw new Error("the file is larger than expected");
+          say("Downloading... " + (length ? Math.min(100, Math.floor(got * 100 / length)) + "%" : (got / 1048576).toFixed(1) + " MB"));
+        }
+        const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+        if (length && bytes.length !== length) throw new Error("the download was cut short");
+        if (bytes[0] !== 31 || bytes[1] !== 139) throw new Error("the website did not send an app pack");
+        return bytes;
+      } catch (error) {
+        last = String(error && error.message || error);
+        // A missing file is missing through every server.
+        if (status === 404) break;
+      }
+    }
+    throw new Error("Could not download the app files: " + last + ". Reload to try again.");
+  };`;
+
+export const bootScript = ({ cacheName, loaderName, count, defaults = null, external = null }) => `(async () => {
   const C = ${JSON.stringify(cacheName)}, L = ${JSON.stringify(loaderName)};
   window.__tabDefaults = ${JSON.stringify(defaults).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")};
   const d = document, f = d.getElementById("f"), m = d.getElementById("m");
-  const say = text => { m.textContent = text; m.style.display = text ? "block" : "none"; };
+  const say = text => { m.textContent = text; m.style.display = text ? "block" : "none"; };${external ? downloadScript(external) : ""}
   try {
     if (location.protocol === "file:") throw new Error("Service workers cannot run from file://. Upload the file and its loader .js together to a website (or serve the folder over http://localhost) and open it from there.");
     if (!("serviceWorker" in navigator)) throw new Error("This browser cannot run service workers here.");
     const base = new URL(".", location.href);
     const cache = await caches.open(C);
     if (!(await cache.match("/__ok"))) {
-      say("Unpacking...");
-      const b64 = d.getElementById("p").textContent.trim();
+${external ? `      const packed = await download();\n      const used = packed.length;\n      say("Unpacking...");\n` :`      say("Unpacking...");\n      const b64 = d.getElementById("p").textContent.trim();
       const packed = new Uint8Array(Math.ceil(b64.length * 3 / 4));
       let used = 0;
       for (let i = 0; i < b64.length; i += 1 << 20) {
         const bin = atob(b64.slice(i, i + (1 << 20)));
         for (let j = 0; j < bin.length; j++) packed[used++] = bin.charCodeAt(j);
       }
-      const bytes = new Uint8Array(await new Response(new Blob([packed.subarray(0, used)]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+`}      const bytes = new Uint8Array(await new Response(new Blob([packed.subarray(0, used)]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
       const headLength = new DataView(bytes.buffer).getUint32(0, true);
       const index = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + headLength)));
-      if (index.length !== ${count}) throw new Error("Corrupt payload.");
+      if (${external ? '!["/__sw", "/__meta"].every(name => index.some(row => row[0] === name))' : `index.length !== ${count}`}) throw new Error("Corrupt payload.");
       const start = 4 + headLength;
       for (let i = 0; i < index.length; i += 16) {
         await Promise.all(index.slice(i, i + 16).map(([path, type, at, size]) => cache.put(path, new Response(bytes.slice(start + at, start + at + size), { headers: { "content-type": type } }))));
       }
       await cache.put("/__ok", new Response("1"));
+      try { navigator.storage?.persist?.(); } catch {}
     }
     say("Starting...");
     const loaderUrl = new URL(L, base);
@@ -184,7 +278,7 @@ export const bootScript = ({ cacheName, loaderName, count, defaults = null }) =>
         const XHTML = "http://www.w3.org/1999/xhtml";
         const targets = [d];
         try {
-          if (window.top !== window && window.top.document.contentType === "image/svg+xml") targets.push(window.top.document);
+          if (window.top !== window && (window.top.document.contentType === "image/svg+xml" || window.top.document.documentElement.hasAttribute("data-entry"))) targets.push(window.top.document);
         } catch {}
         const show = (target, title, icon) => {
           if (title && target.title !== title) target.title = title;
@@ -216,38 +310,73 @@ export const bootScript = ({ cacheName, loaderName, count, defaults = null }) =>
 process.on("uncaughtException", () => {});
 process.on("unhandledRejection", () => {});
 
-export async function buildSingleFile({ kind, wrap, outSub }) {
-  LABEL = `build-${kind}`;
-  const outDir = path.join(ROOT, "singlefile", kind, outSub ?? "");
-  mkdirSync(outDir, { recursive: true });
-  const hosts = wispHosts();
-  if (!hosts.length) fail("no Wisp servers found. Set WISP_URL, or WISP_PREFERRED / WISP_FALLBACK, in .env (see .env.example).");
+const SMALL_LIMIT = 5_000_000;
 
-  if (!process.argv.includes("--no-build")) {
-    console.log(chalk.cyan(`Building static site with ${hosts.length} Wisp host(s)...`));
-    const result = spawnSync(process.execPath, ["src/build.js", "--netlify", "--dynamic-base"], { cwd: ROOT, stdio: "inherit", env: process.env });
-    if (result.status !== 0) fail("the static build failed");
+async function slimForSmallEdition(entries) {
+  const hashOf = data => createHash("sha256").update(data).digest("hex");
+  const media = path.join(ROOT, "static", "assets", "media");
+  const listed = [...readFileSync(path.join(ROOT, "static", "assets", "js", "main.js"), "utf8").matchAll(/url: "\/assets\/media\/background\/([^"]+)"/g)].map(match => match[1]);
+  if (!listed.length) fail("--small found no background list in static/assets/js/main.js");
+  const backgrounds = new Set(listed.map(name => hashOf(readFileSync(path.join(media, "background", name)))));
+  const thumbnails = new Set(readdirSync(path.join(media, "icons")).map(name => hashOf(readFileSync(path.join(media, "icons", name)))));
+
+  const found = new Set();
+  const kept = [];
+  let before = 0;
+  let after = 0;
+  for (const entry of entries) {
+    const hash = hashOf(entry.data);
+    if (backgrounds.has(hash)) {
+      found.add(hash);
+      continue;
+    }
+    if (thumbnails.has(hash)) {
+      before += entry.data.length;
+      try {
+        const image = sharp(entry.data, { animated: true });
+        const smaller = await image.resize({ width: 144, withoutEnlargement: true }).webp({ quality: 32, effort: 6 }).toBuffer();
+        if (smaller.length < entry.data.length) {
+          entry.data = smaller;
+          entry.type = "image/webp";
+        }
+      } catch {}
+      after += entry.data.length;
+    }
+    kept.push(entry);
   }
-  if (!existsSync(DIST)) fail("dist/ does not exist");
-  const redirectsFile = path.join(DIST, "_redirects");
+  if (found.size !== backgrounds.size) fail(`--small matched ${found.size} of ${backgrounds.size} background images in dist/. Run without --no-build.`);
+  if (!before) fail("--small matched no thumbnails in dist/. Run without --no-build.");
+  console.log(chalk.gray(`${LABEL}: small edition removed ${found.size} backgrounds; thumbnails ${(before / 1048576).toFixed(1)} MB -> ${(after / 1048576).toFixed(1)} MB`));
+  return kept;
+}
+
+export function staticBuild(extra = []) {
+  return spawnSync(process.execPath, ["src/build.js", "--netlify", "--dynamic-base", ...extra], { cwd: ROOT, stdio: "inherit", env: process.env }).status === 0;
+}
+
+export async function packDist({ distDir, smallEdition = false, describe = false }) {
+  const hosts = wispHosts();
+  if (!existsSync(distDir)) fail(`${path.relative(ROOT, distDir)}/ does not exist`);
+  const redirectsFile = path.join(distDir, "_redirects");
   if (!existsSync(redirectsFile) || !readFileSync(redirectsFile, "utf8").split(/\r?\n/).some(line => line.startsWith(`${PLACEHOLDER}/ `) && line.endsWith(".html 200"))) fail("dist/ is not a --netlify build (no home redirect). Run without --no-build.");
 
-  const baseDir = path.join(DIST, PLACEHOLDER.slice(1));
+  const baseDir = path.join(distDir, PLACEHOLDER.slice(1));
   const rootScripts = existsSync(baseDir) ? readdirSync(baseDir).filter(name => name.endsWith(".js") && statSync(path.join(baseDir, name)).isFile()) : [];
   if (rootScripts.length !== 1) fail(`expected exactly one worker script in dist${PLACEHOLDER}, found ${rootScripts.length}`);
   const loaderName = rootScripts[0];
   const loaderRel = `${PLACEHOLDER.slice(1)}/${loaderName}`;
-  const swCode = readFileSync(path.join(DIST, loaderRel), "utf8");
-  const imports = discoverImports(loaderRel, swCode);
+  const swCode = readFileSync(path.join(distDir, loaderRel), "utf8");
+  const imports = discoverImports(distDir, loaderRel, swCode);
   const buildId = (loaderName.match(/\.([0-9a-f]{8})\.js$/) ?? [])[1];
   if (!buildId) fail(`cannot read a build id from ${loaderName}`);
-  const cacheName = `isv-${buildId}`;
 
-  const entries = [];
-  for (const rel of walk(DIST)) {
+  let entries = [];
+  for (const rel of walk(distDir)) {
     if (SKIP.has(rel) || !rel.startsWith(`${PLACEHOLDER.slice(1)}/`) || rel === loaderRel) continue;
-    entries.push({ path: `/${rel}`, type: mime.getType(rel) ?? "application/octet-stream", data: readFileSync(path.join(DIST, rel)) });
+    entries.push({ path: `/${rel}`, type: mime.getType(rel) ?? "application/octet-stream", data: readFileSync(path.join(distDir, rel)) });
   }
+
+  if (smallEdition) entries = await slimForSmallEdition(entries);
 
   // The backgrounds are most of the size. Re-encode them smaller (same paths, so nothing else changes).
   const argNumber = (name, fallback) => {
@@ -277,7 +406,8 @@ export async function buildSingleFile({ kind, wrap, outSub }) {
   }
   for (const url of imports) if (!entries.some(entry => entry.path === url)) fail(`worker imports ${url}, which is not in dist/`);
 
-  entries.push({ path: "/__sw", type: "application/json", data: Buffer.from(JSON.stringify({ c: swCode, i: imports, r: parseRedirects() })) });
+  entries.push({ path: "/__sw", type: "application/json", data: Buffer.from(JSON.stringify({ c: swCode, i: imports, r: parseRedirects(distDir) })) });
+  if (describe) entries.push({ path: "/__meta", type: "application/json", data: Buffer.from(JSON.stringify({ o: loaderName, s: smallEdition ? 1 : 0 })) });
 
   for (const entry of entries) {
     if (!/^text\/|javascript|json|svg/.test(entry.type)) continue;
@@ -292,11 +422,6 @@ export async function buildSingleFile({ kind, wrap, outSub }) {
     if (q.endsWith(".html")) known.add(q.slice(0, -5));
     if (q.endsWith("/index.html")) { known.add(q.slice(0, -10)); known.add(q.slice(0, -11)); }
   }
-  // The app registers the loader by its original name (the string is obfuscated, so it cannot be rewritten in the pack); the injected script in each app page redirects that registration to the published, hashed file.
-  const loader = loaderSource(cacheName, [...known].filter(q => q !== "/__sw"), parseRedirects(), loaderName);
-  // The loader name carries a content hash, so a host or CDN that caches by path (githack does) can never serve an older loader next to a newer page.
-  const publishedLoader = loaderName.replace(/\.js$/, `-${createHash("sha256").update(loader).digest("hex").slice(0, 6)}.js`);
-
   let offset = 0;
   const index = entries.map(entry => {
     const row = [entry.path, entry.type, offset, entry.data.length];
@@ -308,16 +433,53 @@ export async function buildSingleFile({ kind, wrap, outSub }) {
   sizeField.writeUInt32LE(head.length);
   const packed = gzipSync(Buffer.concat([sizeField, head, ...entries.map(entry => entry.data)]), { level: 9 });
 
+  return { packed, count: entries.length, known: [...known].filter(q => q !== "/__sw"), rules: parseRedirects(distDir), loaderName, buildId };
+}
+
+const hashedName = (name, source) => name.replace(/\.js$/, `-${createHash("sha256").update(source).digest("hex").slice(0, 6)}.js`);
+
+export async function buildSingleFile({ kind, wrap, outSub }) {
+  LABEL = `build-${kind}`;
+  const outDir = path.join(ROOT, "singlefile", kind, outSub ?? "");
+  mkdirSync(outDir, { recursive: true });
+  const hosts = wispHosts();
+  if (!hosts.length) fail("no Wisp servers found. Set WISP_URL, or WISP_PREFERRED / WISP_FALLBACK, in .env (see .env.example).");
+  const smallEdition = process.argv.includes("--small");
+
+  let result;
+  if (process.argv.includes("--external")) {
+    const external = externalClient(smallEdition);
+    const id = randomBytes(4).toString("hex");
+    const cacheName = `isv-x${id}`;
+    const loader = loaderSource({ cacheName });
+    result = { cacheName, loader, publishedLoader: hashedName(`${pickName(outDir, "js").split("-")[0]}.${id}.js`, loader), external, count: 0 };
+  } else {
+    if (!process.argv.includes("--no-build")) {
+      console.log(chalk.cyan(`Building static site with ${hosts.length} Wisp host(s)...`));
+      if (!staticBuild()) fail("the static build failed");
+    }
+    const pack = await packDist({ distDir: path.join(ROOT, "dist"), smallEdition });
+    const cacheName = `isv-${pack.buildId}${smallEdition ? "s" : ""}`;
+    const loader = loaderSource({ cacheName, known: pack.known, rules: pack.rules, origName: pack.loaderName, smallEdition });
+    result = { cacheName, loader, publishedLoader: hashedName(pack.loaderName, loader), external: null, count: pack.count, packed: pack.packed };
+  }
+  const { cacheName, loader, publishedLoader, external, count, packed } = result;
+
   const name = pickName(outDir, kind);
-  const output = wrap({ payload: packed.toString("base64"), cacheName, loaderName: publishedLoader, count: entries.length });
+  const output = wrap({ payload: external ? external.payload : packed.toString("base64"), cacheName, loaderName: publishedLoader, count, external: external?.boot ?? null });
   writeFileSync(path.join(outDir, `${name}.${kind}`), output);
   writeFileSync(path.join(outDir, publishedLoader), loader);
 
   const size = Buffer.byteLength(output);
   const shown = `singlefile/${kind}/${outSub ? `${outSub}/` : ""}`;
-  console.log(chalk.green(`\nWrote ${name}.${kind} (${(size / 1048576).toFixed(1)} MB, ${entries.length} files) and ${publishedLoader} (${loader.length} bytes) to ${shown}.`));
+  console.log(chalk.green(`\nWrote ${name}.${kind} (${(size / 1048576).toFixed(1)} MB${external ? "" : `, ${count} files`}) and ${publishedLoader} (${loader.length} bytes) to ${shown}.`));
   console.log(chalk.gray(`Upload the .${kind} and ${publishedLoader} together into any folder on the host (or its root). They work from wherever they are placed. Wisp: ${hosts.length} host(s), encoded by the build (split, base64, xor), not present in clear text.`));
+  if (external) {
+    console.log(chalk.cyan(`\nExternal build: on first use it downloads ${external.url} over Wisp and keeps that copy.`));
+    console.log(chalk.gray("Your website serves that address when files.enabled is true in config.js."));
+  }
   if (size > MAX_RECOMMENDED) console.log(chalk.yellow("Warning: over 20 MB; jsDelivr and some hosts reject files that large."));
+  if (smallEdition && !external && size >= SMALL_LIMIT) console.log(chalk.yellow(`Warning: the small edition is ${size.toLocaleString("en-US")} bytes, not under the 5,000,000 it aims for.`));
   if (outSub) return { name: `${name}.${kind}`, loader: publishedLoader };
   process.exit(0);
 }

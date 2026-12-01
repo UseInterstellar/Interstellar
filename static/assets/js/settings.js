@@ -282,7 +282,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function applyBackgroundImage() {
     const mode = store.get("backgroundImageMode");
-    const url = mode === "custom" ? bgInput.value.trim() : mode === "all" ? backgroundUrlFor(store.get("backgroundKey")) : "";
+    const url = self.__lite ? "" : mode === "custom" ? bgInput.value.trim() : mode === "all" ? backgroundUrlFor(store.get("backgroundKey")) : "";
     bgCustomRow.style.display = bgCustomRow.dataset.open === "true" ? "" : "none";
     if (url) {
       document.body.dataset.customBackground = "true";
@@ -396,6 +396,13 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.style.setProperty("--background-blur", savedBlur);
   applyBackground();
   applyBackgroundImage();
+  if (self.__lite) {
+    const item = bgGallery.parentElement.parentElement;
+    item.querySelector("p").textContent = "The Lite version doesn't include background images.";
+    bgGallery.parentElement.remove();
+    const version = document.getElementById("app-version");
+    if (version) version.textContent = `${version.textContent.trim()}-lite`;
+  }
 
   const particlesDropdown = document.getElementById("particles-dropdown");
   const savedParticles = store.get("particles");

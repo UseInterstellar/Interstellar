@@ -198,7 +198,9 @@ window.BACKGROUND_LIBRARY = {
   "minecraft-wheat-mountain": { label: "Wheat Mountain", url: "/assets/media/background/minecraft-wheat-mountain.webp" },
 };
 
-window.backgroundUrlFor = key => (key && window.BACKGROUND_LIBRARY[key]?.url) || "";
+if (self.__lite) window.BACKGROUND_LIBRARY = {};
+
+window.backgroundUrlFor = key =>(key && window.BACKGROUND_LIBRARY[key]?.url) || "";
 
 Object.defineProperty(window, "isInTabMode", { get: () => Boolean(document.getElementById("frame-container")) });
 
@@ -517,7 +519,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const libraryBackground = imageMode === "all" ? backgroundUrlFor(store.get("backgroundKey")) : "";
-  if (!isTabsPage && ((imageMode === "custom" && savedBackgroundImage && savedBackgroundImage !== "none") || libraryBackground)) {
+  if (!self.__lite && !isTabsPage && ((imageMode === "custom" && savedBackgroundImage && savedBackgroundImage !== "none") || libraryBackground)) {
     const safeBackground = libraryBackground || reconstructSafeUrl(savedBackgroundImage);
     if (safeBackground) {
       document.body.dataset.customBackground = "true";

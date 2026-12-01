@@ -17,6 +17,7 @@ test/
 tests/
 analysis/
 singlefile/
+.packs/
 
 .idea
 .DS_Store

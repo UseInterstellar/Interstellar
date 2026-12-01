@@ -26,6 +26,15 @@ const config = {
     enabled: true,
   },
 
+  // App packs for --external single-file builds
+  // When enabled, the server bundles the app and serves it at /files/latest (and /files/latest-lite).
+  // It checks at startup and every checkHours, and rebuilds only if the files have changed.
+  // These two addresses are public: password protection and Masqr do not cover them.
+  files: {
+    enabled: false,
+    checkHours: 24,
+  },
+
   // Masqr
   // Restrict access to Interstellar using decoy pages and typed trigger phrases.
   masqr: {

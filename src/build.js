@@ -142,7 +142,7 @@ const OBFUSCATE_HTML = true;
 
 const PROJECT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_DIR = path.join(PROJECT_DIR, "static");
-const DIST_DIR = path.join(PROJECT_DIR, "dist");
+const DIST_DIR = process.argv.includes("--pack-out") ? path.join(PROJECT_DIR, ".packs", "build") : path.join(PROJECT_DIR, "dist");
 const JS_DIR = path.join(DIST_DIR, "assets", "js");
 const RUNTIME_DIR = path.join(DIST_DIR, ".runtime");
 

@@ -154,6 +154,7 @@ document.getElementById("about-blank-button").addEventListener("click", openHome
   const heading = document.querySelector("h1.title");
   if (!heading) return;
   const codes = [73, 110, 116, 101, 114, 115, 116, 101, 108, 108, 97, 114];
+  if (self.__lite) codes.push(32, 76, 105, 116, 101);
   const twins = { 116: "т", 101: "е", 115: "ѕ", 97: "а", 73: "І" };
   let text = "";
   for (const code of codes) text += twins[code] && Math.random() < 0.4 ? twins[code] : String.fromCharCode(code);
