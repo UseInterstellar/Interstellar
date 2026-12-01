@@ -49,10 +49,12 @@ function inlinePage(html, rel, dir, pages, interstellar) {
 
   let out = html;
   out = out.replace(/<link\b[^>]*>/gi, tag => {
+    const rel = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag)?.slice(1).find(Boolean)?.toLowerCase() ?? "";
+    if (!/stylesheet|icon/.test(rel)) return tag;
     const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
     const hit = href && resolve(href);
     if (!hit) return tag;
-    if (/\brel\s*=\s*["']?stylesheet/i.test(tag)) {
+    if (rel.includes("stylesheet")) {
       const css = readFileSync(hit.file, "utf8").replace(/url\(\s*(["']?)([^)"']+)\1\s*\)/g, (whole, q, ref) => {
         const asset = ref.startsWith("/") ? path.join(dir, ref.slice(1)) : path.join(path.dirname(hit.file), ref);
         return /^(data:|https?:|\/\/)/i.test(ref) || !existsSync(asset) ? whole : `url("${dataUri(asset)}")`;
@@ -167,10 +169,31 @@ const ENTRY = "__entry__";
 const ENTRY_QUERY = "_";
 const LINK_SHIM = `<script>addEventListener("DOMContentLoaded",()=>focus());document.addEventListener("click",e=>{const a=e.target.closest&&e.target.closest("a[href]");if(a&&!e.defaultPrevented&&parent.__go(a.getAttribute("href"),document))e.preventDefault()});</script>`;
 
-function cloakRuntime(pages, start) {
-  const P = pages;
-  const data = JSON.stringify(P).replace(/<\//g, "<\\/").replace(/<!--/g, "<\\!--");
-  return `const P = ${data}, START = ${JSON.stringify(start)};
+const SHARED_PARTS = [/<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>/gi, /data:[a-z0-9.+\/-]+;base64,[A-Za-z0-9+\/=]{100,}/gi];
+
+function sharePageParts(pages) {
+  const list = Object.values(pages);
+  const shared = [];
+  for (const pattern of SHARED_PARTS) {
+    const seen = new Map();
+    for (const page of list) {
+      for (const [part] of [...page.html.matchAll(pattern), ...(page.icon ?? "").matchAll(pattern)]) seen.set(part, (seen.get(part) ?? 0) + 1);
+    }
+    const index = new Map();
+    for (const [part, times] of seen) if (times > 1) index.set(part, shared.push(part) - 1);
+    const share = text => text.replace(pattern, part => (index.has(part) ? `%%isv${index.get(part)}%%` : part));
+    for (const page of list) {
+      page.html = share(page.html);
+      if (page.icon) page.icon = share(page.icon);
+    }
+  }
+  return shared;
+}
+
+function cloakRuntime(pages, start, shared) {
+  const literal = value => JSON.stringify(value).replace(/<\//g, "<\\/").replace(/<!--/g, "<\\!--");
+  return `const S = ${literal(shared)}, P = ${literal(pages)}, START = ${JSON.stringify(start)};
+const full = text => text.replace(/%%isv(\\d+)%%/g, (_, i) => S[i]);
 const file = location.pathname.split("/").pop() || "index.html";
 const named = () => { let n = ""; try { n = decodeURIComponent(location.hash.slice(2)); } catch {} return Object.hasOwn(P, n) ? n : START; };
 let frame = document.getElementById("f"), current;
@@ -186,11 +209,11 @@ const show = () => {
   if (page.icon) {
     if (!icon) { icon = document.head.appendChild(document.createElement("link")); icon.rel = "icon"; }
     icon.removeAttribute("type");
-    icon.href = page.icon;
+    icon.href = full(page.icon);
   }
   // A new frame for each page, so switching pages adds no extra history entry.
   const next = frame.cloneNode(false);
-  next.srcdoc = page.html.split("${ENTRY}").join(file + "?${ENTRY_QUERY}=1");
+  next.srcdoc = full(page.html).split("${ENTRY}").join(file + "?${ENTRY_QUERY}=1");
   frame.replaceWith(next);
   frame = next;
 };
@@ -233,5 +256,6 @@ export function htmlCloak(name) {
     pages[rel] = { title: title ? decodeEntities(title.replace(/\s+/g, " ").trim()) : name, icon: icon ? decodeEntities(icon) : null, html };
   }
   if (!linked) console.log(chalk.yellow(`Note: no page in static/decoy/${name}/ references an Interstellar file, so nothing in the cloak opens it.`));
-  return { count: files.length, query: ENTRY_QUERY, script: cloakRuntime(pages, start) };
+  const shared = sharePageParts(pages);
+  return { count: files.length, query: ENTRY_QUERY, script: cloakRuntime(pages, start, shared) };
 }

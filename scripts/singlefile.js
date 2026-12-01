@@ -53,6 +53,46 @@ function wispList(variable) {
     });
 }
 
+const WASM_SLOT = "__ISV_WASM__";
+
+function packTransport(source) {
+  const runs = source.match(/[A-Za-z0-9+/]{100000,}={0,2}/g) ?? [];
+  if (runs.length !== 1 || source.includes(WASM_SLOT)) fail("the Epoxy transport changed shape: expected exactly one embedded WASM string");
+  const wasm = Buffer.from(runs[0], "base64");
+  if (wasm.toString("base64") !== runs[0]) fail("the Epoxy transport's WASM string cannot be rebuilt exactly");
+  const script = Buffer.from(source.replace(runs[0], WASM_SLOT));
+  const sizeField = Buffer.alloc(4);
+  sizeField.writeUInt32LE(script.length);
+  return gzipSync(Buffer.concat([sizeField, script, wasm]), { level: 9 });
+}
+
+const BASE91 = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i))
+  .filter(char => !"<>&".includes(char))
+  .join("");
+
+function encode91(bytes) {
+  let out = "";
+  let queue = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    queue |= byte << bits;
+    bits += 8;
+    if (bits > 13) {
+      let value = queue & 8191;
+      const width = value > 88 ? 13 : 14;
+      if (width === 14) value = queue & 16383;
+      queue >>>= width;
+      bits -= width;
+      out += BASE91[value % 91] + BASE91[Math.floor(value / 91)];
+    }
+  }
+  if (bits) {
+    out += BASE91[queue % 91];
+    if (bits > 7 || queue > 90) out += BASE91[Math.floor(queue / 91)];
+  }
+  return out;
+}
+
 function externalClient(small) {
   const base = process.env.PACK_BASE || PACK_BASE;
   const address = new URL(small ? "latest-lite" : "latest", base).href;
@@ -61,10 +101,10 @@ function externalClient(small) {
   const fallback = single.length ? [] : wispList("WISP_FALLBACK").filter(url => !preferred.includes(url));
   const key = randomBytes(32);
   const source = Buffer.from(JSON.stringify({ u: address, p: preferred, f: fallback })).map((byte, i) => byte ^ key[i % key.length]);
-  const transport = readFileSync(path.join(ROOT, "node_modules", "@mercuryworkshop", "epoxy-transport", "dist", "index.mjs"));
+  const transport = readFileSync(path.join(ROOT, "node_modules", "@mercuryworkshop", "epoxy-transport", "dist", "index.mjs"), "utf8");
   return {
     url: address,
-    payload: gzipSync(transport, { level: 9 }).toString("base64"),
+    payload: encode91(packTransport(transport)),
     boot: { source: Buffer.from(source).toString("base64"), key: key.toString("base64") },
   };
 }
@@ -166,7 +206,29 @@ const downloadScript = ({ source, key }) => `
     const unbase = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
     const key = unbase(${JSON.stringify(key)});
     const from = JSON.parse(new TextDecoder().decode(unbase(${JSON.stringify(source)}).map((b, i) => b ^ key[i % key.length])));
-    const code = await new Response(new Blob([unbase(d.getElementById("p").textContent.trim())]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    const decode91 = text => {
+      const alphabet = ${JSON.stringify(BASE91)};
+      const values = new Int16Array(128);
+      for (let i = 0; i < 91; i++) values[alphabet.charCodeAt(i)] = i;
+      const out = new Uint8Array(text.length);
+      let used = 0, queue = 0, bits = 0, low = -1;
+      for (let i = 0; i < text.length; i++) {
+        const digit = values[text.charCodeAt(i)];
+        if (low < 0) { low = digit; continue; }
+        const value = low + digit * 91;
+        low = -1;
+        queue |= value << bits;
+        bits += (value & 8191) > 88 ? 13 : 14;
+        while (bits > 7) { out[used++] = queue & 255; queue >>>= 8; bits -= 8; }
+      }
+      if (low >= 0) out[used++] = (queue | low << bits) & 255;
+      return out.subarray(0, used);
+    };
+    const parts = new Uint8Array(await new Response(new Blob([decode91(d.getElementById("p").textContent.trim())]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const split = 4 + new DataView(parts.buffer).getUint32(0, true);
+    let wasm = "";
+    for (let i = split; i < parts.length; i += 32768) wasm += String.fromCharCode.apply(null, parts.subarray(i, i + 32768));
+    const code = new TextDecoder().decode(parts.subarray(4, split)).replace(${JSON.stringify(WASM_SLOT)}, () => btoa(wasm));
     const moduleUrl = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     const Transport = (await import(moduleUrl)).default;
     URL.revokeObjectURL(moduleUrl);
