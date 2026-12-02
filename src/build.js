@@ -2298,6 +2298,9 @@ async function build() {
   console.log("Copying static/ -> dist/...");
   await cp(SRC_DIR, DIST_DIR, { recursive: true, filter: source => path.relative(SRC_DIR, source) !== path.join("decoy") });
 
+  if (process.argv.includes("--pack-out") && !NETLIFY_WISP_COUNT) {
+    throw new Error("The app pack needs Wisp servers and none are set. Add WISP_URL, or WISP_PREFERRED / WISP_FALLBACK, to .env (or the host environment) on this server. See .env.example.");
+  }
   if (STATIC_HOST) {
     console.log(
       chalk.yellow(

@@ -55,6 +55,9 @@ function takeLock() {
 }
 
 async function main() {
+  if (!SETTINGS.some(name => (process.env[name] ?? "").trim())) {
+    throw new Error("no Wisp servers are set, so a pack would have none built in. Add WISP_URL, or WISP_PREFERRED / WISP_FALLBACK, to .env (or the host environment) on this server. See .env.example. The existing packs, if any, are left as they are.");
+  }
   mkdirSync(PACKS, { recursive: true });
   const current = fingerprint();
   let built = null;

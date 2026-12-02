@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import chalk from "chalk";
@@ -28,7 +28,8 @@ const patchScript = code => code.replace(LOCATION_USE, "__loc");
 const INTERSTELLAR_REF = /\b[a-z]{3,10}-[a-z]{3,10}-[a-z]{3,10}\.svg\b/g;
 const isInterstellarSvg = file => /id="p"/.test(readFileSync(file, "latin1").slice(0, 2048));
 
-function inlinePage(html, rel, dir, pages, interstellar) {
+function inlinePage(html, rel, dir, pages, interstellar, framed = true) {
+  const patch = framed ? patchScript : code => code;
   const pageDir = path.posix.dirname(rel);
   const resolve = ref => {
     if (!ref || /^([a-z][a-z0-9+.-]*:|\/\/|#|data:)/i.test(ref)) return null;
@@ -66,10 +67,10 @@ function inlinePage(html, rel, dir, pages, interstellar) {
   out = out.replace(/<script\b([^>]*?)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (tag, before, src, after) => {
     const hit = resolve(src);
     if (!hit) return tag;
-    return `<script${before}${after}>${patchScript(readFileSync(hit.file, "utf8")).replace(/<\/script/gi, "<\\/script")}</script>`;
+    return `<script${before}${after}>${patch(readFileSync(hit.file, "utf8")).replace(/<\/script/gi, "<\\/script")}</script>`;
   });
-  out = out.replace(/(<script\b(?![^>]*\bsrc\s*=)[^>]*>)([\s\S]*?)(<\/script>)/gi, (whole, open, code, close) => open + patchScript(code) + close);
-  out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, tag => tag + LOCATION_SHIM) : LOCATION_SHIM + out;
+  out = out.replace(/(<script\b(?![^>]*\bsrc\s*=)[^>]*>)([\s\S]*?)(<\/script>)/gi, (whole, open, code, close) => open + patch(code) + close);
+  if (framed) out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, tag => tag + LOCATION_SHIM) : LOCATION_SHIM + out;
   if (interstellar) {
     out = out.replace(INTERSTELLAR_REF, ref => {
       const file = path.join(dir, path.posix.dirname(rel), ref);
@@ -99,17 +100,6 @@ function pageIcon(html) {
   }
   return null;
 }
-
-const wrap = (html, title, icon = pageIcon(html)) => `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">${icon ? `\n<head xmlns="http://www.w3.org/1999/xhtml"><link rel="icon"${icon.startsWith("data:image/svg+xml") ? ' type="image/svg+xml"' : ""} href="${escapeAttr(icon.replace(/&amp;/g, "&"))}"/></head>` : ""}
-<title>${title.replace(/\s+/g, " ").replace(/&(?!#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)(\w+);/gi, "&amp;$1;")}</title>
-<foreignObject x="0" y="0" width="100%" height="100%">
-<body xmlns="http://www.w3.org/1999/xhtml" style="margin:0">
-<iframe srcdoc="${escapeAttr(html)}" style="position:fixed;top:0;left:0;width:100%;height:100%;border:0;margin:0"></iframe>
-</body>
-</foreignObject>
-</svg>
-`;
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", middot: "·", copy: "©" };
 const decodeEntities = text => text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body) => (body[0] === "#" ? String.fromCodePoint(Number(body[1].toLowerCase() === "x" ? `0${body.slice(1)}` : body.slice(1))) : (ENTITIES[body] ?? whole)));
@@ -144,118 +134,64 @@ export function prepareCloak(name, kind = "svg") {
   return outDir;
 }
 
-export function buildCloak(name, interstellar) {
-  const dir = path.join(DECOY, name);
-  const outDir = path.join(ROOT, "singlefile", "svg", name);
-  const pages = walkHtml(dir);
-  const pageSet = new Set(pages);
-  let linked = 0;
-  for (const rel of pages) {
-    const html = readFileSync(path.join(dir, rel), "utf8");
-    const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1].trim() ?? name;
-    const target = path.join(outDir, svgName(rel));
-    mkdirSync(path.dirname(target), { recursive: true });
-    const svg = wrap(inlinePage(html, rel, dir, pageSet, interstellar), title);
-    if (interstellar && svg.includes(escapeAttr(interstellar)) ) linked++;
-    writeFileSync(target, svg);
-    console.log(chalk.green(`  ${rel} -> singlefile/svg/${name}/${svgName(rel)} (${(statSync(target).size / 1024).toFixed(1)} KB)`));
-  }
-  console.log(chalk.gray(`\nConverted ${pages.length} page(s). Upload the folder as it is; links between pages stay relative.`));
-  if (interstellar && !linked) console.log(chalk.yellow(`Note: no page in static/decoy/${name}/ references an Interstellar .svg, so nothing opens ${interstellar}. Point your cloak's script at it.`));
-}
-
-const HTML_INTERSTELLAR_REF = /\b[a-z]{3,10}-[a-z]{3,10}-[a-z]{3,10}\.(?:svg|html)\b/g;
+const HTML_INTERSTELLAR_REF = /\b[a-z]{3,10}-[a-z]{3,10}-[a-z]{3,10}\.(?:svg|html|htm|shtml|xml|xhtml|xht)\b/g;
 const ENTRY = "__entry__";
-const ENTRY_QUERY = "_";
-const LINK_SHIM = `<script>addEventListener("DOMContentLoaded",()=>focus());document.addEventListener("click",e=>{const a=e.target.closest&&e.target.closest("a[href]");if(a&&!e.defaultPrevented&&parent.__go(a.getAttribute("href"),document))e.preventDefault()});</script>`;
+const STYLE_BLOCK = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
+const SCRIPT_BLOCK = /<script\b[^>]*>[\s\S]*?<\/script>/gi;
 
-const SHARED_PARTS = [/<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>/gi, /data:[a-z0-9.+\/-]+;base64,[A-Za-z0-9+\/=]{100,}/gi];
-
-function sharePageParts(pages) {
-  const list = Object.values(pages);
-  const shared = [];
-  for (const pattern of SHARED_PARTS) {
-    const seen = new Map();
-    for (const page of list) {
-      for (const [part] of [...page.html.matchAll(pattern), ...(page.icon ?? "").matchAll(pattern)]) seen.set(part, (seen.get(part) ?? 0) + 1);
-    }
-    const index = new Map();
-    for (const [part, times] of seen) if (times > 1) index.set(part, shared.push(part) - 1);
-    const share = text => text.replace(pattern, part => (index.has(part) ? `%%isv${index.get(part)}%%` : part));
-    for (const page of list) {
-      page.html = share(page.html);
-      if (page.icon) page.icon = share(page.icon);
-    }
-  }
-  return shared;
+function pointAtEntry(html, rel, dir, found) {
+  return html.replace(HTML_INTERSTELLAR_REF, ref => {
+    const file = path.join(dir, path.posix.dirname(rel), ref);
+    if (existsSync(file) && !(ref.endsWith(".svg") && isInterstellarSvg(file))) return ref;
+    found.count++;
+    return ENTRY;
+  });
 }
 
-function cloakRuntime(pages, start, shared) {
-  const literal = value => JSON.stringify(value).replace(/<\//g, "<\\/").replace(/<!--/g, "<\\!--");
-  return `const S = ${literal(shared)}, P = ${literal(pages)}, START = ${JSON.stringify(start)};
-const full = text => text.replace(/%%isv(\\d+)%%/g, (_, i) => S[i]);
-const file = location.pathname.split("/").pop() || "index.html";
-const named = () => { let n = ""; try { n = decodeURIComponent(location.hash.slice(2)); } catch {} return Object.hasOwn(P, n) ? n : START; };
-let frame = document.getElementById("f"), current;
-document.documentElement.setAttribute("data-entry", "");
-document.body.style.background = "#fff";
-const show = () => {
-  const name = named();
-  if (name === current) return;
-  current = name;
-  const page = P[name];
-  document.title = page.title;
-  let icon = document.querySelector('link[rel~="icon"]');
-  if (page.icon) {
-    if (!icon) { icon = document.head.appendChild(document.createElement("link")); icon.rel = "icon"; }
-    icon.removeAttribute("type");
-    icon.href = full(page.icon);
-  }
-  // A new frame for each page, so switching pages adds no extra history entry.
-  const next = frame.cloneNode(false);
-  next.srcdoc = full(page.html).split("${ENTRY}").join(file + "?${ENTRY_QUERY}=1");
-  frame.replaceWith(next);
-  frame = next;
-};
-window.__go = (href, doc) => {
-  if (!href || /^([a-z][a-z0-9+.-]*:|\\/\\/)/i.test(href)) return false;
-  if (href[0] === "#") { doc.getElementById(href.slice(1))?.scrollIntoView(); return true; }
-  const url = new URL(href, "https://cloak.invalid/" + current);
-  const name = url.pathname === "/" ? START : decodeURIComponent(url.pathname.slice(1));
-  if (!Object.hasOwn(P, name)) return false;
-  location.hash = "/" + name;
-  return true;
-};
-// Key presses made before the page has been clicked land here; pass them on to the cloak page.
-addEventListener("keydown", event => {
-  const view = frame.contentWindow;
-  const copy = new view.KeyboardEvent("keydown", { key: event.key, code: event.code, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, bubbles: true, cancelable: true });
-  if (!view.document.dispatchEvent(copy)) event.preventDefault();
-});
-addEventListener("hashchange", show);
-show();`;
+function inlineRealPage(source, rel, dir) {
+  const deferred = [];
+  const rest = source.replace(/<script\b(?=[^>]*\bsrc\s*=)(?=[^>]*\sdefer\b)[^>]*>\s*<\/script>/gi, tag => {
+    deferred.push(tag);
+    return "";
+  });
+  const moved = /<\/body>/i.test(rest) ? rest.replace(/<\/body>/i, () => `${deferred.join("")}</body>`) : rest + deferred.join("");
+  return inlinePage(moved, rel, dir, new Set(), null, false);
 }
 
 export function htmlCloak(name) {
   const dir = path.join(DECOY, name);
   const files = walkHtml(dir);
   const start = files.includes("index.html") ? "index.html" : files[0];
-  const pages = {};
-  let linked = 0;
-  for (const rel of files) {
-    const source = readFileSync(path.join(dir, rel), "utf8");
-    let html = inlinePage(source, rel, dir, new Set(), null).replace(HTML_INTERSTELLAR_REF, ref => {
-      const file = path.join(dir, path.posix.dirname(rel), ref);
-      if (existsSync(file) && !(ref.endsWith(".svg") && isInterstellarSvg(file))) return ref;
-      linked++;
-      return ENTRY;
+  const found = { count: 0 };
+  const build = rel => pointAtEntry(inlineRealPage(readFileSync(path.join(dir, rel), "utf8"), rel, dir), rel, dir, found);
+  const headStyles = html => (html.split(/<body\b/i)[0].match(STYLE_BLOCK) ?? []).join("");
+  const home = build(start);
+  const homeScripts = new Set(home.match(SCRIPT_BLOCK) ?? []);
+  const templates = files
+    .filter(rel => rel !== start)
+    .map(rel => {
+      const html = build(rel);
+      const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
+      const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1].replace(/\s+/g, " ").trim() ?? name;
+      const styles = headStyles(html);
+      const own = styles !== headStyles(home);
+      const markup = body.replace(SCRIPT_BLOCK, script => (homeScripts.has(script) ? "" : script));
+      return `<template data-isv-page="${escapeAttr(rel)}" data-isv-title="${title.replace(/"/g, "&quot;")}"${own ? " data-isv-styles" : ""}>${own ? styles : ""}${markup}</template>`;
     });
-    html = html.replace(LOCATION_SHIM, () => LOCATION_SHIM + LINK_SHIM);
+  if (!found.count) console.log(chalk.yellow(`Note: no page in static/decoy/${name}/ references an Interstellar file, so nothing in the cloak opens it.`));
+  return { count: files.length, start, entry: ENTRY, html: home, templates: templates.join("\n") };
+}
+
+export function frameCloak(name) {
+  const dir = path.join(DECOY, name);
+  const files = walkHtml(dir);
+  const start = files.includes("index.html") ? "index.html" : files[0];
+  const found = { count: 0 };
+  const pages = files.map(rel => {
+    const source = readFileSync(path.join(dir, rel), "utf8");
     const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source)?.[1];
-    const icon = pageIcon(html);
-    pages[rel] = { title: title ? decodeEntities(title.replace(/\s+/g, " ").trim()) : name, icon: icon ? decodeEntities(icon) : null, html };
-  }
-  if (!linked) console.log(chalk.yellow(`Note: no page in static/decoy/${name}/ references an Interstellar file, so nothing in the cloak opens it.`));
-  const shared = sharePageParts(pages);
-  return { count: files.length, query: ENTRY_QUERY, script: cloakRuntime(pages, start, shared) };
+    return { rel, title: title ? decodeEntities(title.replace(/\s+/g, " ").trim()) : name, html: pointAtEntry(inlinePage(source, rel, dir, new Set(), null), rel, dir, found) };
+  });
+  if (!found.count) console.log(chalk.yellow(`Note: no page in static/decoy/${name}/ references an Interstellar file, so nothing in the cloak opens it.`));
+  return { start, entry: ENTRY, pages };
 }

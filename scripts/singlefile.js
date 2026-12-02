@@ -126,7 +126,7 @@ function pickName(outDir, ext) {
     .filter(word => /^[a-z]{3,10}$/.test(word));
   if (words.length < 20) fail("src/build/words.txt has too few usable words");
   for (let attempt = 0; attempt < 100; attempt++) {
-    const name = Array.from({ length: 3 }, () => words[randomInt(words.length)]).join("-");
+    const name = words[randomInt(words.length)];
     if (!existsSync(path.join(outDir, `${name}.${ext}`))) return name;
   }
   return fail("could not find an unused name");
@@ -243,26 +243,84 @@ const downloadScript = ({ source, key }) => `
       return hit ? [].concat(hit[1])[0] : null;
     };
     const shuffle = list => list.map(item => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(pair => pair[1]);
-    const servers = [...shuffle(from.p), ...shuffle(from.f)].slice(0, 10);
-    let last = "no servers";
-    for (let n = 0; n < servers.length; n++) {
-      say("Downloading..." + (n ? " (server " + (n + 1) + ")" : ""));
-      let status = 0;
+    const GROUP = 3, MAX_FAILED = 30, REMEMBERED = "isv-wisp";
+    // Only a hash of the server is kept, so the address cannot be read back from storage.
+    const hashOf = async text => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))));
+    const recall = () => { try { return localStorage.getItem(REMEMBERED) || ""; } catch { return ""; } };
+    const remember = async server => { try { localStorage.setItem(REMEMBERED, await hashOf(server)); } catch {} };
+    // Two preferred then one fallback, so each group has a fallback while any are left.
+    const preferred = shuffle(from.p), fallback = shuffle(from.f), queue = [];
+    while (preferred.length || fallback.length) queue.push(...preferred.splice(0, 2), ...fallback.splice(0, 1));
+    let at = -1;
+    const known = recall();
+    if (known) {
       try {
-        const transport = new Transport({ wisp: servers[n] });
-        await within(transport.init(), 15000, "Connecting");
-        let url = new URL(from.u), response;
-        for (let hop = 0; hop < 4; hop++) {
-          response = await within(transport.request(url, "GET", null, [], undefined), 20000, "The request");
-          if (response.status < 300 || response.status > 399) break;
-          const next = headerOf(response, "location");
-          if (!next) break;
-          url = new URL(next, url);
+        const hashes = await Promise.all(queue.map(hashOf));
+        at = hashes.indexOf(known);
+      } catch {}
+    }
+    if (at > 0) queue.unshift(...queue.splice(at, 1));
+    if (!queue.length) throw new Error("Could not download the app files: no servers.");
+    const drop = response => { try { response.body?.cancel().catch(() => {}); } catch {} };
+    // Asks one server for the pack, and resolves once the website has answered 200 through it.
+    const ask = async server => {
+      const transport = new Transport({ wisp: server });
+      await within(transport.init(), 15000, "Connecting");
+      let url = new URL(from.u), response;
+      for (let hop = 0; hop < 4; hop++) {
+        const request = transport.request(url, "GET", null, [], undefined);
+        try {
+          response = await within(request, 20000, "The request");
+        } catch (error) {
+          request.then(drop, () => {});
+          throw error;
         }
-        status = response.status;
-        if (status !== 200) throw new Error("the website answered " + status);
+        if (response.status < 300 || response.status > 399) break;
+        const next = headerOf(response, "location");
+        if (!next) break;
+        drop(response);
+        url = new URL(next, url);
+      }
+      if (response.status !== 200) {
+        drop(response);
+        throw Object.assign(new Error("the website answered " + response.status), { status: response.status });
+      }
+      return { server, response };
+    };
+    // The first server in the group to answer wins. A 404 ends the wait: the file is missing through every server.
+    const race = group => new Promise((resolve, reject) => {
+      let waiting = group.length, settled = false;
+      for (const server of group) {
+        ask(server).then(
+          winner => {
+            if (settled) return drop(winner.response);
+            settled = true;
+            resolve(winner);
+          },
+          error => {
+            waiting--;
+            if (settled || (waiting && error.status !== 404)) return;
+            settled = true;
+            reject(error);
+          }
+        );
+      }
+    });
+    say("Connecting...");
+    // Load the WASM once first. Parallel first calls to init() would each load a copy and break each other.
+    await within(new Transport({ wisp: queue[0] }).init(), 30000, "Loading the transport");
+    let last = "no servers", failed = 0;
+    while (queue.length && failed < MAX_FAILED) {
+      const group = queue.splice(0, GROUP);
+      say("Connecting..." + (failed ? " (" + failed + " servers did not work)" : ""));
+      let winner = null, reader = null;
+      try {
+        winner = await race(group);
+        await remember(winner.server);
+        say("Downloading...");
+        const response = winner.response;
         const length = Number(headerOf(response, "content-length")) || 0;
-        const reader = response.body.getReader();
+        reader = response.body.getReader();
         const chunks = [];
         let got = 0;
         for (;;) {
@@ -279,8 +337,15 @@ const downloadScript = ({ source, key }) => `
         return bytes;
       } catch (error) {
         last = String(error && error.message || error);
-        // A missing file is missing through every server.
-        if (status === 404) break;
+        if (error && error.status === 404) break;
+        if (reader) reader.cancel().catch(() => {});
+        if (winner) {
+          // Only the winner failed. The rest of its group has not had a full turn, so they go again.
+          failed++;
+          queue.unshift(...group.filter(server => server !== winner.server));
+        } else {
+          failed += group.length;
+        }
       }
     }
     throw new Error("Could not download the app files: " + last + ". Reload to try again.");
@@ -519,7 +584,7 @@ async function obfuscateLoader(source) {
   }).getObfuscatedCode();
 }
 
-export async function buildSingleFile({ kind, wrap, outSub }) {
+export async function buildSingleFile({ kind, ext = kind, wrap, outSub }) {
   LABEL = `build-${kind}`;
   const outDir = path.join(ROOT, "singlefile", kind, outSub ?? "");
   mkdirSync(outDir, { recursive: true });
@@ -546,21 +611,21 @@ export async function buildSingleFile({ kind, wrap, outSub }) {
   }
   const { cacheName, loader, publishedLoader, external, count, packed } = result;
 
-  const name = pickName(outDir, kind);
-  const output = wrap({ payload: external ? external.payload : packed.toString("base64"), cacheName, loaderName: publishedLoader, count, external: external?.boot ?? null });
-  writeFileSync(path.join(outDir, `${name}.${kind}`), output);
+  const name = pickName(outDir, ext);
+  const output = wrap({ name, payload: external ? external.payload : packed.toString("base64"), cacheName, loaderName: publishedLoader, count, external: external?.boot ?? null });
+  writeFileSync(path.join(outDir, `${name}.${ext}`), output);
   writeFileSync(path.join(outDir, publishedLoader), loader);
 
   const size = Buffer.byteLength(output);
   const shown = `singlefile/${kind}/${outSub ? `${outSub}/` : ""}`;
-  console.log(chalk.green(`\nWrote ${name}.${kind} (${(size / 1048576).toFixed(1)} MB${external ? "" : `, ${count} files`}) and ${publishedLoader} (${loader.length} bytes) to ${shown}.`));
-  console.log(chalk.gray(`Upload the .${kind} and ${publishedLoader} together into any folder on the host (or its root). They work from wherever they are placed. Wisp: ${hosts.length} host(s), encoded by the build (split, base64, xor), not present in clear text.`));
+  console.log(chalk.green(`\nWrote ${name}.${ext} (${(size / 1048576).toFixed(1)} MB${external ? "" : `, ${count} files`}) and ${publishedLoader} (${loader.length} bytes) to ${shown}.`));
+  console.log(chalk.gray(`Upload the .${ext} and ${publishedLoader} together into any folder on the host (or its root). They work from wherever they are placed. Wisp: ${hosts.length} host(s), encoded by the build (split, base64, xor), not present in clear text.`));
   if (external) {
     console.log(chalk.cyan(`\nExternal build: on first use it downloads ${external.url} over Wisp and keeps that copy.`));
     console.log(chalk.gray("Your website serves that address when files.enabled is true in config.js."));
   }
   if (size > MAX_RECOMMENDED) console.log(chalk.yellow("Warning: over 20 MB; jsDelivr and some hosts reject files that large."));
   if (smallEdition && !external && size >= SMALL_LIMIT) console.log(chalk.yellow(`Warning: the small edition is ${size.toLocaleString("en-US")} bytes, not under the 5,000,000 it aims for.`));
-  if (outSub) return { name: `${name}.${kind}`, loader: publishedLoader };
+  if (outSub) return { name: `${name}.${ext}`, loader: publishedLoader };
   process.exit(0);
 }

@@ -18,7 +18,8 @@
     "lint": "biome lint --write .",
     "build:cloudflare-pages": "node src/build.js --cloudflare-pages",
     "build:svg": "node scripts/build-svg.js",
-    "build:html": "node scripts/build-html.js"
+    "build:html": "node scripts/build-html.js",
+    "build:xml": "node scripts/build-xml.js"
   },
   "author": "UseInterstellar",
   "license": "GPL-3.0-or-later",
