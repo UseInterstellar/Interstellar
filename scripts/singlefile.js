@@ -201,8 +201,9 @@ const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||
 `;
 
 const MAX_PACK = 64 * 1024 * 1024;
+const CHECK_EVERY = 6 * 60 * 60 * 1000;
 const downloadScript = ({ source, key }) => `
-  const download = async () => {
+  const downloadWith = async (say, known) => {
     const unbase = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
     const key = unbase(${JSON.stringify(key)});
     const from = JSON.parse(new TextDecoder().decode(unbase(${JSON.stringify(source)}).map((b, i) => b ^ key[i % key.length])));
@@ -252,23 +253,23 @@ const downloadScript = ({ source, key }) => `
     const preferred = shuffle(from.p), fallback = shuffle(from.f), queue = [];
     while (preferred.length || fallback.length) queue.push(...preferred.splice(0, 2), ...fallback.splice(0, 1));
     let at = -1;
-    const known = recall();
-    if (known) {
+    const remembered = recall();
+    if (remembered) {
       try {
         const hashes = await Promise.all(queue.map(hashOf));
-        at = hashes.indexOf(known);
+        at = hashes.indexOf(remembered);
       } catch {}
     }
     if (at > 0) queue.unshift(...queue.splice(at, 1));
     if (!queue.length) throw new Error("Could not download the app files: no servers.");
     const drop = response => { try { response.body?.cancel().catch(() => {}); } catch {} };
-    // Asks one server for the pack, and resolves once the website has answered 200 through it.
+    // Asks one server for the pack, and resolves once the website has answered through it (200, or 304 when the pack is unchanged).
     const ask = async server => {
       const transport = new Transport({ wisp: server });
       await within(transport.init(), 15000, "Connecting");
       let url = new URL(from.u), response;
       for (let hop = 0; hop < 4; hop++) {
-        const request = transport.request(url, "GET", null, [], undefined);
+        const request = transport.request(url, "GET", null, known ? { "if-none-match": known } : [], undefined);
         try {
           response = await within(request, 20000, "The request");
         } catch (error) {
@@ -281,7 +282,7 @@ const downloadScript = ({ source, key }) => `
         drop(response);
         url = new URL(next, url);
       }
-      if (response.status !== 200) {
+      if (response.status !== 200 && !(known && response.status === 304)) {
         drop(response);
         throw Object.assign(new Error("the website answered " + response.status), { status: response.status });
       }
@@ -317,8 +318,12 @@ const downloadScript = ({ source, key }) => `
       try {
         winner = await race(group);
         await remember(winner.server);
-        say("Downloading...");
         const response = winner.response;
+        if (known && (response.status === 304 || headerOf(response, "etag") === known)) {
+          drop(response);
+          return null;
+        }
+        say("Downloading...");
         const length = Number(headerOf(response, "content-length")) || 0;
         reader = response.body.getReader();
         const chunks = [];
@@ -334,7 +339,7 @@ const downloadScript = ({ source, key }) => `
         const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
         if (length && bytes.length !== length) throw new Error("the download was cut short");
         if (bytes[0] !== 31 || bytes[1] !== 139) throw new Error("the website did not send an app pack");
-        return bytes;
+        return { bytes, etag: headerOf(response, "etag") || "" };
       } catch (error) {
         last = String(error && error.message || error);
         if (error && error.status === 404) break;
@@ -349,7 +354,8 @@ const downloadScript = ({ source, key }) => `
       }
     }
     throw new Error("Could not download the app files: " + last + ". Reload to try again.");
-  };`;
+  };
+  const download = (known = "", quiet = false) => downloadWith(quiet ? () => {} : say, known);`;
 
 export const bootScript = ({ cacheName, loaderName, count, defaults = null, external = null }) => `(async () => {
   const C = ${JSON.stringify(cacheName)}, L = ${JSON.stringify(loaderName)};
@@ -361,15 +367,8 @@ export const bootScript = ({ cacheName, loaderName, count, defaults = null, exte
     if (!("serviceWorker" in navigator)) throw new Error("This browser cannot run service workers here.");
     const base = new URL(".", location.href);
     const cache = await caches.open(C);
-    if (!(await cache.match("/__ok"))) {
-${external ? `      const packed = await download();\n      const used = packed.length;\n      say("Unpacking...");\n` :`      say("Unpacking...");\n      const b64 = d.getElementById("p").textContent.trim();
-      const packed = new Uint8Array(Math.ceil(b64.length * 3 / 4));
-      let used = 0;
-      for (let i = 0; i < b64.length; i += 1 << 20) {
-        const bin = atob(b64.slice(i, i + (1 << 20)));
-        for (let j = 0; j < bin.length; j++) packed[used++] = bin.charCodeAt(j);
-      }
-`}      const bytes = new Uint8Array(await new Response(new Blob([packed.subarray(0, used)]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const install = async packed => {
+      const bytes = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
       const headLength = new DataView(bytes.buffer).getUint32(0, true);
       const index = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + headLength)));
       if (${external ? '!["/__sw", "/__meta"].every(name => index.some(row => row[0] === name))' : `index.length !== ${count}`}) throw new Error("Corrupt payload.");
@@ -377,10 +376,54 @@ ${external ? `      const packed = await download();\n      const used = packed.
       for (let i = 0; i < index.length; i += 16) {
         await Promise.all(index.slice(i, i + 16).map(([path, type, at, size]) => cache.put(path, new Response(bytes.slice(start + at, start + at + size), { headers: { "content-type": type } }))));
       }
+    };
+${external ? `    // A newer pack found by an earlier visit waits in the cache. It is put in place here, before the app starts.
+    if ((await cache.match("/__pending")) && (await cache.match("/__ok"))) {
+      say("Updating...");
+      try {
+        const next = new Uint8Array(await (await cache.match("/__pending")).arrayBuffer());
+        const tag = (await (await cache.match("/__pending-etag"))?.text()) ?? "";
+        await install(next);
+        await cache.put("/__etag", new Response(tag));
+        const old = await navigator.serviceWorker.getRegistration(base.pathname);
+        if (old) await old.unregister();
+      } catch {
+        await cache.delete("/__ok");
+      }
+      await cache.delete("/__pending");
+      await cache.delete("/__pending-etag");
+    }
+    // Asks the website whether the pack has changed. An unchanged pack answers 304, which costs a few hundred bytes.
+    const recheck = async () => {
+      try {
+        if (Date.now() - Number(localStorage.getItem("isv-checked") || 0) < ${CHECK_EVERY}) return;
+        const tag = await (await cache.match("/__etag"))?.text();
+        if (!tag || (await cache.match("/__pending"))) return;
+        localStorage.setItem("isv-checked", String(Date.now()));
+        await new Promise(done => setTimeout(done, 20000));
+        const got = await download(tag, true);
+        if (!got) return;
+        await cache.put("/__pending-etag", new Response(got.etag));
+        await cache.put("/__pending", new Response(got.bytes));
+      } catch {}
+    };
+` : ""}    if (!(await cache.match("/__ok"))) {
+${external ? `      const got = await download();
+      say("Unpacking...");
+      await install(got.bytes);
+      await cache.put("/__etag", new Response(got.etag));` : `      say("Unpacking...");
+      const b64 = d.getElementById("p").textContent.trim();
+      const packed = new Uint8Array(Math.ceil(b64.length * 3 / 4));
+      let used = 0;
+      for (let i = 0; i < b64.length; i += 1 << 20) {
+        const bin = atob(b64.slice(i, i + (1 << 20)));
+        for (let j = 0; j < bin.length; j++) packed[used++] = bin.charCodeAt(j);
+      }
+      await install(packed.subarray(0, used));`}
       await cache.put("/__ok", new Response("1"));
       try { navigator.storage?.persist?.(); } catch {}
     }
-    say("Starting...");
+${external ? "    recheck();\n" : ""}    say("Starting...");
     const loaderUrl = new URL(L, base);
     let reg;
     for (let attempt = 0; !reg; attempt++) {
