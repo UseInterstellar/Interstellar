@@ -212,6 +212,7 @@ const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||
 const MAX_PACK = 64 * 1024 * 1024;
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
 const downloadScript = ({ source, key }) => `
+${DEBUG_NAV ? "" : `
   // Servers that do not answer make the transport log errors, some after the download is done. None of that belongs in the console.
   const NOISE = /Hyper client|Wisp|websocket|closure invoked|wbindgen/i;
   const noisy = value => NOISE.test(String(value && value.message || value));
@@ -221,6 +222,7 @@ const downloadScript = ({ source, key }) => `
   }
   addEventListener("error", event => { if (noisy(event.message) || noisy(event.error)) event.preventDefault(); });
   addEventListener("unhandledrejection", event => { if (noisy(event.reason)) event.preventDefault(); });
+`}
   const downloadWith = async (say, known) => {
     const unbase = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
     const key = unbase(${JSON.stringify(key)});
@@ -639,7 +641,7 @@ async function obfuscateLoader(source) {
     stringArray: true,
     stringArrayEncoding: ["base64"],
     stringArrayThreshold: 1,
-    transformObjectKeys: true,
+    transformObjectKeys: false,
     unicodeEscapeSequence: false,
   }).getObfuscatedCode();
 }
