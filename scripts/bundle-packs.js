@@ -60,12 +60,14 @@ async function main() {
   }
   mkdirSync(PACKS, { recursive: true });
   const current = fingerprint();
-  let built = null;
+  const servers = SETTINGS.map(name => (process.env[name] ?? "").split(",").filter(entry => entry.trim()).length);
+  const wisp = process.env.WISP_URL?.trim() ? "1 (WISP_URL)" : `${servers[1]} preferred + ${servers[2]} fallback`;
+  let built = null, builtAt = null;
   try {
-    built = JSON.parse(readFileSync(STATE, "utf8")).fingerprint;
+    ({ fingerprint: built, builtAt } = JSON.parse(readFileSync(STATE, "utf8")));
   } catch {}
-  if (built === current && VARIANTS.every(variant => existsSync(path.join(PACKS, variant.file)))) {
-    console.log("packs: no file changes, keeping the current packs");
+  if (!process.argv.includes("--force") && built === current && VARIANTS.every(variant => existsSync(path.join(PACKS, variant.file)))) {
+    console.log(`packs: no changes since the build at ${builtAt ?? "an unknown time"}, keeping the current packs. This run sees ${wisp} Wisp servers. Use --force to rebuild anyway.`);
     return;
   }
   if (!takeLock()) {
@@ -74,7 +76,7 @@ async function main() {
   }
   const buildDir = path.join(PACKS, "build");
   try {
-    console.log("packs: files changed, rebuilding");
+    console.log(`packs: rebuilding with ${wisp} Wisp servers${process.argv.includes("--force") ? " (forced)" : ""}`);
     if (!staticBuild(["--pack-out"])) throw new Error("the static build failed");
     const finished = [];
     for (const { file, smallEdition } of VARIANTS) {
@@ -86,7 +88,7 @@ async function main() {
       renameSync(path.join(PACKS, `${file}.new`), path.join(PACKS, file));
       console.log(`packs: ${file} ready (${(size / 1048576).toFixed(1)} MB)`);
     }
-    writeFileSync(STATE, JSON.stringify({ fingerprint: current, builtAt: new Date().toISOString() }));
+    writeFileSync(STATE, JSON.stringify({ fingerprint: current, builtAt: new Date().toISOString(), wisp }));
   } finally {
     rmSync(buildDir, { recursive: true, force: true });
     rmSync(LOCK, { force: true });
