@@ -212,6 +212,15 @@ const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||
 const MAX_PACK = 64 * 1024 * 1024;
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
 const downloadScript = ({ source, key }) => `
+  // Servers that do not answer make the transport log errors, some after the download is done. None of that belongs in the console.
+  const NOISE = /Hyper client|Wisp|websocket|closure invoked|wbindgen/i;
+  const noisy = value => NOISE.test(String(value && value.message || value));
+  for (const method of ["error", "warn", "log", "info"]) {
+    const real = console[method].bind(console);
+    console[method] = (...args) => { if (!args.some(noisy)) real(...args); };
+  }
+  addEventListener("error", event => { if (noisy(event.message) || noisy(event.error)) event.preventDefault(); });
+  addEventListener("unhandledrejection", event => { if (noisy(event.reason)) event.preventDefault(); });
   const downloadWith = async (say, known) => {
     const unbase = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
     const key = unbase(${JSON.stringify(key)});
@@ -252,14 +261,13 @@ const downloadScript = ({ source, key }) => `
       const hit = (Array.isArray(headers) ? headers : Object.entries(headers)).find(pair => String(pair[0]).toLowerCase() === wanted);
       return hit ? [].concat(hit[1])[0] : null;
     };
-    const shuffle = list => list.map(item => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(pair => pair[1]);
     const GROUP = 3, MAX_FAILED = 30, REMEMBERED = "isv-wisp";
     // Only a hash of the server is kept, so the address cannot be read back from storage.
     const hashOf = async text => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))));
     const recall = () => { try { return localStorage.getItem(REMEMBERED) || ""; } catch { return ""; } };
     const remember = async server => { try { localStorage.setItem(REMEMBERED, await hashOf(server)); } catch {} };
-    // Two preferred then one fallback, so each group has a fallback while any are left.
-    const preferred = shuffle(from.p), fallback = shuffle(from.f), queue = [];
+    // Two preferred then one fallback, so each group has a fallback while any are left. The list order is kept: the build puts the servers that cover the most filters first.
+    const preferred = [...from.p], fallback = [...from.f], queue = [];
     while (preferred.length || fallback.length) queue.push(...preferred.splice(0, 2), ...fallback.splice(0, 1));
     let at = -1;
     const remembered = recall();
