@@ -12,6 +12,15 @@ import mime from "mime";
 import sharp from "sharp";
 import { minify } from "terser";
 
+const OBFUSCATOR_PROMO_PATTERN = /\[javascript-obfuscator\]|JavaScript Obfuscator Pro|obfuscator\.io/i;
+for (const method of ["log", "info", "warn"]) {
+  const original = console[method].bind(console);
+  console[method] = (...args) => {
+    if (args.some(arg => OBFUSCATOR_PROMO_PATTERN.test(String(arg)))) return;
+    original(...args);
+  };
+}
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKIP = new Set(["__IB__/block.html", "_headers", "_redirects", ".assetsignore"]);
 const PLACEHOLDER = "/__IB__";
