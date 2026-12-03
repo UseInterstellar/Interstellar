@@ -1706,6 +1706,12 @@ sw:function(req,client,decoded,dec){try{var rd="";try{rd=req.referrer?dec(req.re
 
 const SJ_DEBUG = process.env.SJ_DEBUG === "1" || process.argv.includes("--debug");
 
+const NAVIGATION_LIST_END = 'r("NavigationTransition"))}';
+function hideNavigationPrecommit(source) {
+  if (source.split(NAVIGATION_LIST_END).length - 1 !== 1) throw new CodecPatchError("scramjet.all.js: the disabled Navigation API list was not found exactly once. Upstream changed.");
+  return source.replace(NAVIGATION_LIST_END, () => 'r("NavigationTransition"),r("NavigationPrecommitController"))}');
+}
+
 function applyScramjetDebug(source) {
   const sites = [
     [
@@ -2526,6 +2532,7 @@ async function build() {
     let source = await readFile(spec.src, "utf8");
     const sizeIn = Buffer.byteLength(source);
 
+    if (spec.rewriteScramjetStrings) source = hideNavigationPrecommit(source);
     if (spec.patchCodec) source = patchProxyCodecs(source, path.basename(spec.src), proxyCodecs, scramjetGlobals);
     if (spec.rewriteGlobals) {
       for (const [name, fallback] of Object.entries(SCRAMJET_GLOBAL_DEFAULTS)) {
