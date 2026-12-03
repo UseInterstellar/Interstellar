@@ -223,7 +223,7 @@ async function startNodeServer() {
   }
 
   app.use((_req, res) => {
-    res.status(404).sendFile(path.join(SERVE_DIR, "404.html"));
+    res.status(404).set("Cache-Control", "no-store").sendFile(path.join(SERVE_DIR, "404.html"));
   });
 
   app.use((err, _req, res, _next) => {
@@ -287,7 +287,7 @@ function withWorkerCacheHeaders(response, pathname, { page = false } = {}) {
 
 async function workerNotFound(env, url) {
   const page = await env.ASSETS.fetch(new Request(new URL("/404.html", url)));
-  return new Response(page.body, { status: 404, headers: { "Content-Type": "text/html; charset=UTF-8" } });
+  return new Response(page.body, { status: 404, headers: { "Content-Type": "text/html; charset=UTF-8", "Cache-Control": "no-store" } });
 }
 
 async function workerFilterVerdict(request) {
