@@ -15,26 +15,28 @@ const noMimeExts = new Set([".unityweb"]);
 
 export const ghGamesProxies = () => ({ ...ghGamesBases });
 
+function resolveTarget(reqPath, bases) {
+  for (const [prefix, baseUrl] of Object.entries(bases)) {
+    if (!reqPath.startsWith(prefix)) continue;
+    let candidate;
+    try {
+      candidate = new URL(baseUrl + reqPath.slice(prefix.length));
+    } catch {
+      return null;
+    }
+    if (!candidate.href.startsWith(baseUrl)) return null;
+    candidate.search = "";
+    candidate.hash = "";
+    return candidate.href;
+  }
+  return null;
+}
+
 export function mountGhGames(app, bases = ghGamesBases) {
   app.get("/gh-games/:path(*)", async (req, res, next) => {
     try {
       const reqPath = "/gh-games/" + req.params.path;
-      let reqTarget;
-      for (const [prefix, baseUrl] of Object.entries(bases)) {
-        if (reqPath.startsWith(prefix)) {
-          let candidate;
-          try {
-            candidate = new URL(baseUrl + reqPath.slice(prefix.length));
-          } catch {
-            return next();
-          }
-          if (!candidate.href.startsWith(baseUrl)) return next();
-          candidate.search = "";
-          candidate.hash = "";
-          reqTarget = candidate.href;
-          break;
-        }
-      }
+      const reqTarget = resolveTarget(reqPath, bases);
       if (!reqTarget) return next();
 
       const upstreamHeaders = {};
