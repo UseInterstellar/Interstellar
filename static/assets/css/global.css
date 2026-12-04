@@ -576,6 +576,26 @@ body.red-circle-cursor *:hover {
   left: 0;
 }
 
+html {
+   -webkit-text-size-adjust: 100%;
+   text-size-adjust: 100%;
+   -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 768px) {
+   body {
+      overflow-x: hidden;
+   }
+}
+
+@media (hover: none) and (pointer: coarse) {
+   #pointer-canvas,
+   #pointer-click-canvas,
+   #pointer-tubes {
+      display: none;
+   }
+}
+
 .shell-frame {
    position: fixed;
    inset: 0;

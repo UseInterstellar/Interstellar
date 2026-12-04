@@ -156,6 +156,110 @@ img {
    }
 }
 
+@media (max-width: 768px) {
+   .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 0;
+      height: 60px;
+      margin: 10px;
+      padding: 0 8px 0 14px;
+      letter-spacing: 0;
+      border-radius: var(--radius-lg);
+   }
+
+   .nav-bar #icon-container {
+      flex: none;
+   }
+
+   .nav-bar .icon {
+      position: static;
+      float: none;
+      display: flex;
+      align-items: center;
+      height: auto;
+      margin: 0;
+   }
+
+   .nav-bar #nav-logo {
+      width: auto;
+      height: 38px;
+      padding: 0;
+   }
+
+   .nav-bar-right {
+      position: static;
+      transform: none;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      font-size: 13px;
+   }
+
+   .nav-bar-right .navbar-link,
+   .nav-bar-right .navbar-link:hover {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      margin: 0;
+      padding: 0 12px;
+      box-sizing: border-box;
+      border-radius: var(--radius-md);
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      transform: none;
+   }
+
+   .nav-bar-right .navbar-link:hover,
+   .nav-bar-right .navbar-link:active {
+      background: var(--surface-nav-active);
+   }
+
+   .navbar-icon {
+      font-size: 16px;
+   }
+}
+
+@media (max-width: 480px) {
+   .nav-bar-right .navbar-link,
+   .nav-bar-right .navbar-link:hover {
+      justify-content: center;
+      min-width: 44px;
+      padding: 0 10px;
+      font-size: 0;
+   }
+
+   .navbar-icon {
+      margin: 0;
+      font-size: 20px;
+   }
+}
+
+@media (max-width: 900px) and (max-height: 500px) {
+   .nav-bar {
+      height: 54px;
+      margin: 6px 10px;
+   }
+
+   .nav-bar #nav-logo {
+      height: 32px;
+   }
+
+   .nav-bar-right .navbar-link,
+   .nav-bar-right .navbar-link:hover {
+      min-height: 38px;
+   }
+}
+
+@media (hover: none) {
+   .nav-bar .icon:hover {
+      transform: none;
+      filter: none;
+   }
+}
+
 @keyframes spin {
    from {
       transform: rotate(0deg);

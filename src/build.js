@@ -1712,6 +1712,23 @@ function hideNavigationPrecommit(source) {
   return source.replace(NAVIGATION_LIST_END, () => 'r("NavigationTransition"),r("NavigationPrecommitController"))}');
 }
 
+const SCRAMJET_IDB_OPEN_WITH_STORES = /\(0,[a-z]\.P2\)\("\$scramjet",1,(\{upgrade\(e\)\{[^{}]*\}\})\)/g;
+const SCRAMJET_IDB_OPEN_BARE = /\(0,[a-z]\.P2\)\("\$scramjet",1\)/g;
+const SCRAMJET_IDB_BARE_OPEN_COUNT = 5;
+function ensureScramjetStores(source) {
+  const full = [...source.matchAll(SCRAMJET_IDB_OPEN_WITH_STORES)];
+  if (full.length !== 1) throw new CodecPatchError(`scramjet.all.js: expected exactly one IndexedDB open with an upgrade handler, found ${full.length}. Upstream changed.`);
+  const handler = full[0][1];
+  for (const store of ["config", "cookies", "redirectTrackers", "referrerPolicies", "publicSuffixList"]) {
+    if (!handler.includes(`"${store}"`)) throw new CodecPatchError(`scramjet.all.js: the upgrade handler no longer creates the ${store} store. Upstream changed.`);
+  }
+  const bare = source.match(SCRAMJET_IDB_OPEN_BARE)?.length ?? 0;
+  if (bare !== SCRAMJET_IDB_BARE_OPEN_COUNT) throw new CodecPatchError(`scramjet.all.js: expected ${SCRAMJET_IDB_BARE_OPEN_COUNT} IndexedDB opens without an upgrade handler, found ${bare}. Upstream changed - update SCRAMJET_IDB_BARE_OPEN_COUNT.`);
+  const out = source.replace(SCRAMJET_IDB_OPEN_BARE, open => `${open.slice(0, -1)},${handler})`);
+  if (SCRAMJET_IDB_OPEN_BARE.test(out)) throw new CodecPatchError("scramjet.all.js: an IndexedDB open without an upgrade handler survived the patch.");
+  return out;
+}
+
 function applyScramjetDebug(source) {
   const sites = [
     [
@@ -2532,7 +2549,7 @@ async function build() {
     let source = await readFile(spec.src, "utf8");
     const sizeIn = Buffer.byteLength(source);
 
-    if (spec.rewriteScramjetStrings) source = hideNavigationPrecommit(source);
+    if (spec.rewriteScramjetStrings) source = ensureScramjetStores(hideNavigationPrecommit(source));
     if (spec.patchCodec) source = patchProxyCodecs(source, path.basename(spec.src), proxyCodecs, scramjetGlobals);
     if (spec.rewriteGlobals) {
       for (const [name, fallback] of Object.entries(SCRAMJET_GLOBAL_DEFAULTS)) {

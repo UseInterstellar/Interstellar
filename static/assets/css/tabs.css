@@ -518,6 +518,148 @@ body.tabs-vertical.tabs-collapsed #add-tab {
    margin: 0.3rem 0 0;
 }
 
+body:not(.tabs-vertical) ul {
+   flex: 0 1 auto;
+   overflow-x: auto;
+   overflow-y: hidden;
+   scrollbar-width: none;
+   overscroll-behavior-x: contain;
+   -webkit-overflow-scrolling: touch;
+   --fade-start: 0px;
+   --fade-end: 0px;
+   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent 100%);
+   mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent 100%);
+}
+
+body:not(.tabs-vertical) ul::-webkit-scrollbar {
+   display: none;
+}
+
+body:not(.tabs-vertical) li {
+   flex-shrink: 0;
+}
+
+.tab-scroll {
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   flex: none;
+   align-self: flex-end;
+   width: 1.5rem;
+   height: 1.95rem;
+   margin: 0 0 0.15rem;
+   padding: 0 0 0.15rem;
+   border: none;
+   border-radius: 6px;
+   background: none;
+   color: var(--text);
+   font-size: 1.5rem;
+   font-weight: 600;
+   line-height: 1;
+   cursor: pointer;
+   animation: tabScrollIn 0.25s ease;
+   transition:
+      background var(--transition),
+      color var(--transition);
+}
+
+.tab-scroll[hidden] {
+   display: none;
+}
+
+.tab-scroll:hover,
+.tab-scroll:active {
+   background: var(--surface-hover);
+   color: var(--text);
+}
+
+body.tabs-vertical .tab-scroll {
+   display: none;
+}
+
+@keyframes tabScrollIn {
+   from {
+      opacity: 0;
+      transform: scale(0.7);
+   }
+   to {
+      opacity: 1;
+      transform: scale(1);
+   }
+}
+
+body:not(.tabs-vertical) #add-tab {
+   position: sticky;
+   right: 0;
+   z-index: 1;
+}
+
+@media (max-width: 768px) {
+   body {
+      --sidebar-width: min(80vw, 15rem);
+      --rail-width: 2.5rem;
+   }
+
+   body.tabs-vertical .frame-container {
+      left: var(--rail-width);
+   }
+
+   body.tabs-vertical:not(.tabs-collapsed) .browser {
+      z-index: 102;
+      box-shadow: 10px 0 28px rgba(0, 0, 0, 0.5);
+   }
+
+   body.tabs-vertical:not(.tabs-collapsed) .frame-container::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.5);
+      cursor: pointer;
+   }
+
+   body.tabs-vertical li {
+      height: 2.5rem;
+   }
+
+   body.tabs-vertical.tabs-collapsed li {
+      width: 2rem;
+   }
+
+   .address-bar {
+      font-size: 16px;
+   }
+
+   li {
+      min-width: 7rem;
+      flex-basis: 10rem;
+   }
+}
+
+@media (max-width: 600px) {
+   .browser-logo,
+   #popout-button,
+   #fullscreen-button,
+   .browser-right > :nth-child(3) {
+      display: none;
+   }
+
+   .browser-button {
+      width: 2rem;
+      height: 2rem;
+   }
+
+   .browser-bar {
+      padding: 0 0.25rem;
+   }
+}
+
+@media (hover: none) {
+   .close-tab {
+      opacity: 0.75;
+   }
+}
+
 body.tabs-vertical li {
    min-width: 0;
    flex: none;

@@ -124,6 +124,79 @@ input:focus {
    opacity: 1;
 }
 
+@media (max-width: 768px) {
+   .main {
+      width: 100%;
+      padding: 0 16px;
+      box-sizing: border-box;
+   }
+
+   .title {
+      top: 0;
+      margin-top: 22vh;
+      margin-bottom: 0;
+      font-size: clamp(34px, 12vw, 72px);
+      overflow-wrap: break-word;
+   }
+
+   #splash {
+      margin: 8px 0 22px;
+      padding: 0 8px;
+      text-align: center;
+      font-size: 14px;
+   }
+
+   .search-container {
+      gap: 14px;
+   }
+
+   #search-form {
+      width: 100%;
+      max-width: 560px;
+   }
+
+   .truncate {
+      width: 100%;
+      max-width: 560px;
+      height: auto;
+      box-sizing: border-box;
+      padding: 15px 16px;
+      font-size: 16px;
+   }
+
+   #about-blank-button {
+      padding: 12px 18px;
+      min-height: 44px;
+   }
+
+   .home-footer {
+      padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+   }
+}
+
+@media (max-width: 900px) and (max-height: 500px) {
+   .title {
+      margin-top: 72px;
+      margin-bottom: 8px;
+      font-size: clamp(28px, 9vh, 48px);
+   }
+
+   #splash {
+      margin-top: 0;
+      margin-bottom: 8px;
+   }
+
+   .truncate {
+      padding: 10px 14px;
+   }
+}
+
+@media (hover: none) {
+   .title:hover {
+      transform: none;
+   }
+}
+
 @keyframes splashSwitch {
    from {
       opacity: 0;

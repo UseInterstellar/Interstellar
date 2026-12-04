@@ -429,7 +429,71 @@ document.addEventListener("DOMContentLoaded", () => {
   const iframeContainer = document.getElementById("frame-container");
   let tabCounter = 1;
 
-  addTabButton.addEventListener("click", () => createNewTab(addressBar.INTERNAL_PAGES.home.route));
+  function makeScrollButton(side, label, glyph) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tab-scroll";
+    button.dataset.side = side;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.textContent = glyph;
+    button.hidden = true;
+    button.addEventListener("click", () => tabList.scrollBy({ left: (side === "start" ? -1 : 1) * Math.max(tabList.clientWidth * 0.6, 120), behavior: "smooth" }));
+    return button;
+  }
+  const scrollStart = makeScrollButton("start", "Scroll tabs left", "‹");
+  const scrollEnd = makeScrollButton("end", "Scroll tabs right", "›");
+  tabList.before(scrollStart);
+  tabList.after(scrollEnd);
+
+  function syncTabStrip() {
+    const horizontal = !document.body.classList.contains("tabs-vertical");
+    const maxScroll = tabList.scrollWidth - tabList.clientWidth;
+    const fade = horizontal && maxScroll > 2;
+    const more = { start: fade && tabList.scrollLeft > 2, end: fade && tabList.scrollLeft < maxScroll - 2 };
+    tabList.style.setProperty("--fade-start", more.start ? "1.6rem" : "0px");
+    tabList.style.setProperty("--fade-end", more.end ? "1.6rem" : "0px");
+    scrollStart.hidden = !more.start;
+    scrollEnd.hidden = !more.end;
+  }
+
+  function revealActiveTab() {
+    const active = tabList.querySelector("li.active");
+    if (active) active.scrollIntoView({ inline: "nearest", block: "nearest" });
+    syncTabStrip();
+  }
+
+  tabList.addEventListener("scroll", syncTabStrip, { passive: true });
+  tabList.addEventListener(
+    "wheel",
+    event => {
+      if (document.body.classList.contains("tabs-vertical") || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      tabList.scrollLeft += event.deltaY;
+      event.preventDefault();
+    },
+    { passive: false },
+  );
+  new MutationObserver(revealActiveTab).observe(tabList, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(revealActiveTab).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  window.addEventListener("resize", syncTabStrip);
+  new ResizeObserver(syncTabStrip).observe(tabList);
+
+  function closeDrawerOnPhone() {
+    const open = document.body.classList.contains("tabs-vertical") && !document.body.classList.contains("tabs-collapsed");
+    if (open && window.matchMedia("(max-width: 768px)").matches) document.getElementById("tabs-button")?.click();
+  }
+
+  iframeContainer.addEventListener("click", event => {
+    if (event.target === iframeContainer) closeDrawerOnPhone();
+  });
+  tabList.addEventListener("click", event => {
+    if (event.target.closest("li") && !event.target.closest(".close-tab")) closeDrawerOnPhone();
+  });
+
+  addTabButton.addEventListener("click", () => {
+    createNewTab(addressBar.INTERNAL_PAGES.home.route);
+    closeDrawerOnPhone();
+  });
 
   document.getElementById("search-form")?.addEventListener("submit", event => {
     const input = document.getElementById("input");

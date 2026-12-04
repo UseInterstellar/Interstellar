@@ -62,6 +62,10 @@
 }
 
 @media (max-width: 768px) {
+   .error {
+      top: 96px;
+   }
+
    .error h1 {
       font-size: 12vw;
    }
@@ -78,5 +82,35 @@
 
    .error button {
       font-size: 16px;
+   }
+}
+
+@media (max-width: 480px) {
+   .error {
+      top: 96px;
+      padding: 0 16px;
+      box-sizing: border-box;
+   }
+
+   .error h1 {
+      font-size: 24vw;
+      margin-bottom: 0;
+   }
+
+   .error h3 {
+      font-size: 7vw;
+   }
+
+   .error p {
+      font-size: 4vw;
+      margin-bottom: 18px;
+   }
+
+   .error button {
+      display: block;
+      width: 100%;
+      max-width: 320px;
+      margin: 0 auto 10px;
+      padding: 14px;
    }
 }

@@ -450,12 +450,50 @@ function isValidUrl(val = "") {
     };
   }
 
+  const PROXY_DB_NAME = /^(\$scramjet|_[0-9a-f]{10})$/;
+  const REPAIR_FLAG = "dbRepair";
+  const REPAIR_TRIED = "dbRepairAt";
+
+  function deleteDatabase(name) {
+    return new Promise(resolve => {
+      const request = indexedDB.deleteDatabase(name);
+      const timer = setTimeout(resolve, 3000);
+      for (const event of ["success", "error"]) {
+        request.addEventListener(event, () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      }
+    });
+  }
+
+  async function deleteProxyDatabases() {
+    try {
+      const databases = (await indexedDB.databases?.()) ?? [];
+      await Promise.all(databases.filter(({ name }) => PROXY_DB_NAME.test(name ?? "")).map(({ name }) => deleteDatabase(name)));
+    } catch {}
+  }
+
+  function isMissingStoreError(error) {
+    return error?.name === "NotFoundError" && /object stores? (was|were) not found/i.test(String(error.message));
+  }
+
   async function boot() {
     if (typeof window.$scramjetLoadController !== "function" || !self.__scramjet$config) return;
     try {
+      if (sessionStorage.getItem(REPAIR_FLAG)) {
+        sessionStorage.removeItem(REPAIR_FLAG);
+        await deleteProxyDatabases();
+      }
       await init();
     } catch (error) {
       console.error("Scramjet transport failed to start:", error);
+      const recentlyTried = Date.now() - Number(sessionStorage.getItem(REPAIR_TRIED) || 0) < 60000;
+      if (isMissingStoreError(error) && !recentlyTried) {
+        sessionStorage.setItem(REPAIR_FLAG, "1");
+        sessionStorage.setItem(REPAIR_TRIED, String(Date.now()));
+        location.reload();
+      }
     } finally {
       choosingServer = false;
     }

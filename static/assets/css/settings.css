@@ -192,6 +192,8 @@ body {
 .bg-option-preview {
    display: block;
    width: 100%;
+   height: auto;
+   padding: 0;
    aspect-ratio: 16 / 9;
    object-fit: cover;
 }
@@ -424,6 +426,66 @@ select:hover {
    .key-button {
       width: 100%;
       max-width: 220px;
+   }
+}
+
+@media screen and (max-width: 768px) {
+   .settings-shell {
+      padding-top: 88px;
+   }
+
+   .settings-item-control > select,
+   .settings-item-control > input,
+   .settings-item-control > button,
+   .key-button,
+   button {
+      min-height: 46px;
+      height: auto;
+   }
+
+   input,
+   select,
+   .key-form,
+   .key-button {
+      font-size: 16px;
+   }
+
+   .settings-card h3 {
+      overflow-wrap: anywhere;
+   }
+
+   .background-blur-label-text {
+      white-space: normal;
+   }
+}
+
+@media screen and (max-width: 480px) {
+   .settings-shell {
+      padding: 84px 10px 32px;
+   }
+
+   .settings-group-title {
+      font-size: 20px;
+   }
+
+   .bg-gallery {
+      gap: 10px;
+   }
+
+   #background-image-actions .key-button {
+      flex-basis: 100%;
+   }
+
+   button,
+   .key-button {
+      max-width: none;
+   }
+}
+
+@media (hover: none) {
+   .settings-card:hover,
+   .bg-option:hover {
+      transform: none;
    }
 }
 
