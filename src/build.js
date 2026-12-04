@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt as secureRandomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { access, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,8 +21,8 @@ for (const method of ["log", "info", "warn"]) {
   };
 }
 
-
-const NETLIFY = process.argv.includes("--netlify");
+const PLATFORM = process.argv.includes("--cloudflare-pages") ? "cloudflare-pages" : process.argv.includes("--netlify") ? "netlify" : null;
+const STATIC_HOST = PLATFORM !== null;
 const NETLIFY_HEADERS = "/*\n  Service-Worker-Allowed: /\n";
 
 function readWispUrl(raw, variable) {
@@ -45,8 +45,14 @@ function readWispUrl(raw, variable) {
   return `${url.protocol}//${url.host}${url.pathname}`;
 }
 
-const readWispList = variable => [...new Set((process.env[variable] ?? "").split(",").map(entry => readWispUrl(entry, variable)).filter(Boolean))];
-
+const readWispList = variable => [
+  ...new Set(
+    (process.env[variable] ?? "")
+      .split(",")
+      .map(entry => readWispUrl(entry, variable))
+      .filter(Boolean),
+  ),
+];
 
 function resolveNetlifyWisp() {
   const single = readWispList("WISP_URL");
@@ -56,34 +62,66 @@ function resolveNetlifyWisp() {
   return { preferred, fallback, source: "WISP_PREFERRED / WISP_FALLBACK" };
 }
 
-
-function encodeWispLists({ preferred, fallback }) {
-  const key = [...randomBytes(12)];
-  const encode = url => {
-    const bytes = Buffer.from(url, "utf8");
-    for (let i = 0; i < bytes.length; i++) bytes[i] ^= key[i % key.length];
-    const pieces = [];
-    for (let at = 0, index = 0; at < bytes.length; index++) {
-      const size = 3 + (randomBytes(1)[0] % 5);
-      pieces.push([index, bytes.subarray(at, at + size).toString("base64url")]);
-      at += size;
-    }
-    for (let i = pieces.length - 1; i > 0; i--) {
-      const j = randomBytes(2).readUInt16BE() % (i + 1);
-      [pieces[i], pieces[j]] = [pieces[j], pieces[i]];
-    }
-    return pieces;
-  };
-  return { k: key, p: preferred.map(encode), f: fallback.map(encode) };
+function xorText(text, keyText) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) out += String.fromCharCode(text.charCodeAt(i) ^ keyText.charCodeAt(i % keyText.length));
+  return out;
 }
 
-const NETLIFY_WISP = NETLIFY ? resolveNetlifyWisp() : { preferred: [], fallback: [], source: null };
+function jsStringLiteral(text) {
+  let out = '"';
+  for (const char of text) {
+    const code = char.charCodeAt(0);
+    out += code >= 0x20 && code < 0x7f && char !== '"' && char !== "\\" ? char : `\\u${code.toString(16).padStart(4, "0")}`;
+  }
+  return `${out}"`;
+}
+
+function encodeWispUrl(url, keyText) {
+  const bytes = Buffer.from(url, "utf8");
+  const pieces = [];
+  for (let at = 0, index = 0; at < bytes.length; index++) {
+    const size = 3 + secureRandomInt(5);
+    pieces.push([index, xorText(bytes.subarray(at, at + size).toString("base64"), keyText)]);
+    at += size;
+  }
+  for (let i = pieces.length - 1; i > 0; i--) {
+    const j = secureRandomInt(i + 1);
+    [pieces[i], pieces[j]] = [pieces[j], pieces[i]];
+  }
+  const decoded = Buffer.concat([...pieces].sort((a, b) => a[0] - b[0]).map(([, text]) => Buffer.from(xorText(text, keyText), "base64"))).toString("utf8");
+  if (decoded !== url) throw new Error("Wisp URL encoding round-trip failed");
+  return pieces;
+}
+
+function encodeWispLists({ preferred, fallback }) {
+  const keyCodes = Array.from({ length: 12 }, () => 1 + secureRandomInt(255));
+  const keyText = String.fromCharCode(...keyCodes);
+  const list = urls =>
+    `[${urls
+      .map(url => encodeWispUrl(url, keyText))
+      .map(pieces => `[${pieces.map(([index, text]) => `[${index},${jsStringLiteral(text)}]`).join(",")}]`)
+      .join(",")}]`;
+  return `{k:${jsStringLiteral(keyText)},p:${list(preferred)},f:${list(fallback)}}`;
+}
+
+const NETLIFY_WISP = STATIC_HOST ? resolveNetlifyWisp() : { preferred: [], fallback: [], source: null };
 const NETLIFY_WISP_COUNT = NETLIFY_WISP.preferred.length + NETLIFY_WISP.fallback.length;
 
+async function removeGhGames(gamesPath) {
+  const games = JSON.parse(await readFile(gamesPath, "utf8"));
+  if (!Array.isArray(games)) throw new Error(`${gamesPath} is not an array`);
+  const kept = games.filter(game => !JSON.stringify(game).includes("/gh-games/"));
+  await writeFile(gamesPath, JSON.stringify(kept), "utf8");
+  console.log(chalk.yellow(`  cloudflare-pages: removed ${games.length - kept.length} game(s) that need /gh-games/`));
+}
+
 function buildRedirects(pageRoutes) {
-  const rules = Object.entries(ghGamesProxies()).map(([prefix, target]) => [`${prefix}*`, `${target}:splat`, "200"]);
-  for (const [clean, token] of Object.entries(pageRoutes)) rules.push([token, `${clean}.html`, "200"]);
-  rules.push(["/play.html", "/games.html", "200"], ["/.runtime/*", "/404.html", "404!"]);
+  // Cloudflare Pages cannot proxy the GitHub game stores
+  const rules = PLATFORM === "cloudflare-pages" ? [] : Object.entries(ghGamesProxies()).map(([prefix, target]) => [`${prefix}*`, `${target}:splat`, "200"]);
+  const tokenFile = token => `${token}.html`;
+  rules.push(["/", tokenFile(pageRoutes["/home"]), "200"]);
+  rules.push(["/play.html", tokenFile(pageRoutes["/games"]), "200"], ["/.runtime/*", "/404.html", "404!"]);
   return `${rules.map(rule => rule.join(" ")).join("\n")}\n`;
 }
 
@@ -171,10 +209,15 @@ const WORDS =
     " ",
   );
 
-const FILENAMES =
-  "x y z a b c d e f g h 1 2 3 10 11 100 mod lib api run cli app env cfg index main core init loader worker runtime parser formatter handler manager client server config schema mapper adapter resolver encoder decoder sync fetch stream buffer queue cache router dispatcher emitter observer builder factory transform pipeline registry validator scheduler monitor tracer bridge channel storage profiler".split(
-    " ",
-  );
+const FILENAMES_FILE = path.join(PROJECT_DIR, "src", "build", "words.txt");
+const FILENAMES = readFileSync(FILENAMES_FILE, "utf8")
+  .split(/\r?\n/)
+  .map(line => line.trim())
+  .filter(line => line && !line.startsWith("#"));
+for (const word of FILENAMES) {
+  if (!/^[a-z0-9]+$/i.test(word)) throw new Error(`words.txt: invalid filename word "${word}"`);
+}
+if (!FILENAMES.length) throw new Error("words.txt: no filename words found");
 
 function randomItem(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -459,7 +502,7 @@ function createScramjetProtocolKeys() {
 function applyScramjetProtocolKeys(source, protocolKeys) {
   let out = source;
   for (const [from, to] of protocolKeys) {
-    const pattern = () => new RegExp(`(?<![\\w$])${from.replace(/\$/g, "\\$")}(?![\\w$])`, "g");
+    const pattern = () => new RegExp(`(?<![\\w$])${escapeRegExp(from)}(?![\\w$])`, "g");
     const found = (out.match(pattern()) || []).length;
     if (found !== SCRAMJET_PROTOCOL_COUNTS[from]) throw new CodecPatchError(`scramjet.all.js: expected ${SCRAMJET_PROTOCOL_COUNTS[from]} occurrences of the protocol key ${from}, found ${found}. Upstream changed.`);
     out = out.replace(pattern(), to);
@@ -502,7 +545,6 @@ function applyBaremuxStrings(source, id, baremuxStrings) {
   return out;
 }
 
-
 const BROADCAST_CHANNEL_NEW = /new BroadcastChannel\(/g;
 const BROADCAST_CHANNEL_COUNTS = { "uv.bundle": 1, "uv.client": 1, "uv.handler": 0, "sj.all": 1, baremux: 1, "baremux.worker": 1 };
 
@@ -512,6 +554,13 @@ function applyBroadcastChannelRewrite(source, id) {
   if (expected === undefined || found !== expected) throw new CodecPatchError(`${id}: expected ${expected} new BroadcastChannel( calls, found ${found}. Upstream changed.`);
   const out = source.replace(BROADCAST_CHANNEL_NEW, 'new globalThis[["Broadcast","Channel"].join("")](');
   if (out.includes("BroadcastChannel")) throw new CodecPatchError(`${id}: BroadcastChannel survived the rewrite.`);
+  return out;
+}
+
+function applyBareTransportName(source, id) {
+  if (!source.includes("BareTransport")) return source;
+  const out = replaceAll(source, "BareTransport", `_bt${randomBytes(3).toString("hex")}`);
+  if (out.includes("BareTransport")) throw new CodecPatchError(`${id}: BareTransport survived the rewrite.`);
   return out;
 }
 
@@ -647,7 +696,6 @@ function applyUvPropertyRename(source, name) {
   return out;
 }
 
-
 const UV_REWRITER_NAMES = ["rewriteUrl", "rewriteCSS", "rewriteJS"];
 
 function createUvRewriterRenames() {
@@ -682,7 +730,6 @@ const WISP_REWRITES = {
   },
 };
 
-
 const LIBCURL_NAMESPACE_KEY = /^([ \t]*)wisp: \{/gm;
 const LIBCURL_VERSION_KEY = /(?<![\w$])version_dict\.wisp(?![\w$])/g;
 const LIBCURL_TRANSPORT_TAG = /"wisp"/g;
@@ -703,10 +750,7 @@ function applyLibcurlRewrites(source, tagName) {
   for (const [label, found, expected] of counts) {
     if (found !== expected) throw new CodecPatchError(`libcurl: expected ${expected} ${label}, found ${found}. Upstream changed.`);
   }
-  let out = source
-    .replace(LIBCURL_NAMESPACE_KEY, `$1${tagName}: {`)
-    .replace(LIBCURL_VERSION_KEY, `version_dict.${tagName}`)
-    .replace(LIBCURL_TRANSPORT_TAG, `"${tagName}"`);
+  let out = source.replace(LIBCURL_NAMESPACE_KEY, `$1${tagName}: {`).replace(LIBCURL_VERSION_KEY, `version_dict.${tagName}`).replace(LIBCURL_TRANSPORT_TAG, `"${tagName}"`);
   out = replaceAll(out, LIBCURL_VERBOSE_KEY, '[["_lib","curl_verbose"].join("")]');
 
   for (const [from, to] of LIBCURL_MESSAGES) {
@@ -724,7 +768,6 @@ function applyLibcurlRewrites(source, tagName) {
   const hidden = replaceAll(replaceAll(notice, "libcurl", '${["lib","curl"].join("")}'), "ading2210", '${["ading","2210"].join("")}');
   out = out.slice(0, start) + hidden + out.slice(end);
 
-
   const leaked = ["please call libcurl", "libcurl.js is licensed", "/ading2210/", '"libcurl_load"', '"libcurl_abort"', "wisp: {", LIBCURL_VERBOSE_KEY].filter(text => out.includes(text));
   if (leaked.length) throw new CodecPatchError(`libcurl: ${leaked.join(", ")} survived the rewrite.`);
   return out;
@@ -740,10 +783,7 @@ function applyWispRewrites(source, id, fieldName, tagName) {
   }
   const optionReads = (source.match(WISP_OPTION_READ) || []).length;
   if (optionReads !== expected.optionReads) throw new CodecPatchError(`${id}: expected ${expected.optionReads} option reads of .wisp, found ${optionReads}. Upstream changed.`);
-  let out = source
-    .replace(WISP_THIS_FIELD, `this.${fieldName}`)
-    .replace(WISP_FIELD_DECLARATION, `$1${fieldName};`)
-    .replace(WISP_OPTION_READ, '$1[["wi","sp"].join("")]');
+  let out = source.replace(WISP_THIS_FIELD, `this.${fieldName}`).replace(WISP_FIELD_DECLARATION, `$1${fieldName};`).replace(WISP_OPTION_READ, '$1[["wi","sp"].join("")]');
   for (const [from, to, count] of expected.strings) {
     const found = out.split(from).length - 1;
     if (found !== count) throw new CodecPatchError(`${id}: expected ${count} occurrences of ${JSON.stringify(from)}, found ${found}. Upstream changed.`);
@@ -788,6 +828,29 @@ function applyUltravioletRename(source, name) {
 // lookbehind rejects the dot and slash forms so paths and property access cannot be hit.
 const SW_LOCAL_COUNTS = { uv: 2, sj: 5 };
 const swLocalPattern = name => new RegExp(`(?<![\\w$./"'\`-])${name}(?![\\w$])`, "g");
+
+const TOP_LEVEL_RENAME_COUNTS = {
+  "search.js": { customWispUrl: 5 },
+  "sw.js": { notifyWispFailure: 2 },
+  "settings.js": { ACTIVE_SCRAMJET_DB_NAME: 3 },
+};
+
+function createTopLevelRenames() {
+  const names = Object.values(TOP_LEVEL_RENAME_COUNTS).flatMap(counts => Object.keys(counts));
+  return new Map(names.map(name => [name, `_${randomBytes(5).toString("hex")}`]));
+}
+
+function applyTopLevelRenames(source, basename, renames) {
+  let out = source;
+  for (const [name, expected] of Object.entries(TOP_LEVEL_RENAME_COUNTS[basename] ?? {})) {
+    const pattern = () => new RegExp(`(?<![\\w$])${name}(?![\\w$])`, "g");
+    const found = (out.match(pattern()) || []).length;
+    if (found !== expected) throw new CodecPatchError(`${basename}: expected ${expected} occurrences of ${name}, found ${found}. Update TOP_LEVEL_RENAME_COUNTS.`);
+    out = out.replace(pattern(), renames.get(name));
+    if (pattern().test(out)) throw new CodecPatchError(`${basename}: ${name} survived the rename.`);
+  }
+  return out;
+}
 
 function createSwLocalRenames() {
   return new Map(Object.keys(SW_LOCAL_COUNTS).map(name => [name, `_${randomBytes(5).toString("hex")}`]));
@@ -961,7 +1024,7 @@ const WISP_PATH_LITERAL = "/wisp/`";
 const BUILT_WISP_DECLARATION = /const BUILT_WISP = null;/;
 function applyBuiltWisp(source, lists) {
   if (!BUILT_WISP_DECLARATION.test(source)) throw new CodecPatchError("search.js: BUILT_WISP declaration not found. Upstream changed.");
-  return source.replace(BUILT_WISP_DECLARATION, () => `const BUILT_WISP = ${JSON.stringify(encodeWispLists(lists))};`);
+  return source.replace(BUILT_WISP_DECLARATION, () => `const BUILT_WISP = ${encodeWispLists(lists)};`);
 }
 
 function applyWispPath(source, wispPath) {
@@ -1002,9 +1065,6 @@ function applyRouteRewrites(source, table) {
   return { source: out, count };
 }
 
-const SPLIT_WRAPPERS = ["span", "x-a", "x-b", "ab-x", "s-p"];
-const HARDEN_ZERO_WIDTH = ["​", "‌", "‍", "⁠"];
-
 function fnv1a(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -1014,100 +1074,6 @@ function fnv1a(str) {
   return h >>> 0;
 }
 
-// An HTML entity is one indivisible unit: chunking must never split inside &amp; or &#233;, and
-// the occasional character encoding must never re-encode an existing entity. Sticky so it can be
-// anchored at a position.
-const HTML_ENTITY = /&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/y;
-
-function textUnits(word) {
-  const units = [];
-  for (let i = 0; i < word.length; ) {
-    HTML_ENTITY.lastIndex = i;
-    const m = HTML_ENTITY.exec(word);
-    if (m && m.index === i) {
-      units.push(m[0]);
-      i += m[0].length;
-    } else {
-      units.push(word[i]);
-      i++;
-    }
-  }
-  return units;
-}
-
-// Split one whitespace-free word into inner strings of 2 to 4 units, guaranteeing at least two
-// chunks once a word is 3+ units so a real element boundary always sits inside it. Words of 1 or 2
-// units stay in a single wrapper: splitting them would be noise, and they are not fingerprints.
-function chunkWord(word, seed) {
-  const units = textUnits(word);
-  if (units.length < 3) return [units.join("")];
-  const chunks = [];
-  for (let i = 0; i < units.length; ) {
-    const size = 2 + ((seed + chunks.length) % 3);
-    chunks.push(units.slice(i, i + size).join(""));
-    i += size;
-  }
-  if (chunks.length < 2) {
-    const mid = Math.max(1, units.length >> 1);
-    return [units.slice(0, mid).join(""), units.slice(mid).join("")];
-  }
-  return chunks;
-}
-
-// Numeric-encode a single plain character inside an inner string, skipping characters that are
-// already part of an entity, whitespace, or a surrogate. One call per text run keeps it occasional.
-function encodeOneChar(inner, seed) {
-  const spots = [];
-  for (let i = 0; i < inner.length; ) {
-    HTML_ENTITY.lastIndex = i;
-    const m = HTML_ENTITY.exec(inner);
-    if (m && m.index === i) {
-      i += m[0].length;
-      continue;
-    }
-    if (!/\s/.test(inner[i]) && inner.charCodeAt(i) < 0xd800) spots.push(i);
-    i++;
-  }
-  if (!spots.length) return inner;
-  const p = spots[seed % spots.length];
-  return `${inner.slice(0, p)}&#${inner.charCodeAt(p)};${inner.slice(p + 1)}`;
-}
-
-// Harden one text run (the text between two tags). Whitespace-only runs are returned untouched, so
-// minifyHtml collapses page indentation exactly as before. Every word becomes one or more wrappers;
-// whitespace is folded into an adjacent wrapper so none is ever left bare between two tags, which
-// minifyHtml's >\s+< rule would delete and so join two words. Detagged and decoded, the run is byte
-// identical to the source.
-function hardenTextRun(text) {
-  if (!text.trim()) return text;
-  const seed = fnv1a(text);
-  const inners = [];
-  let lead = "";
-  for (const seg of text.match(/\s+|\S+/g)) {
-    if (!/\S/.test(seg)) {
-      if (inners.length) inners[inners.length - 1] += seg;
-      else lead += seg;
-      continue;
-    }
-    const parts = chunkWord(seg, seed);
-    parts[0] = lead + parts[0];
-    lead = "";
-    for (const part of parts) inners.push(part);
-  }
-  const entIdx = seed % inners.length;
-  const parts = inners.map((inner, i) => {
-    const w = SPLIT_WRAPPERS[(seed + i) % SPLIT_WRAPPERS.length];
-    return `<${w}>${i === entIdx ? encodeOneChar(inner, seed) : inner}</${w}>`;
-  });
-  let out = parts[0];
-  for (let i = 1; i < parts.length; i++) out += HARDEN_ZERO_WIDTH[(seed + i) % HARDEN_ZERO_WIDTH.length] + parts[i];
-  return out;
-}
-
-// Text that must not be wrapped: executable, presentational-verbatim, or where injected markup
-// would render as literal text (title). Pulled out first so the text-node matcher can stay a flat
-// regex, the same way obfuscateTextNodes relies on obfuscateHtmlMarkup having protected them.
-const HARDEN_SKIP = /<(script|style|pre|code|textarea|template|title|noscript|svg)\b[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi;
 /*
 const TITLE_ELEMENT = /(<title\b[^>]*>)[\s\S]*?(<\/title>)/gi;
 function stripTitleText(html) {
@@ -1129,51 +1095,6 @@ function stripTitleAttributes(html) {
   return { html: out, count };
 }
 */
-function hardenTextNodes(html) {
-  const skipped = [];
-  const guarded = html.replace(HARDEN_SKIP, block => {
-    const token = `<hz-skip data-i="${skipped.length}"></hz-skip>`;
-    skipped.push(block);
-    return token;
-  });
-  let seen = 0;
-  let transformed = 0;
-  const out = guarded.replace(/>([^<>]+)</g, (match, text) => {
-    if (!text.trim()) return match;
-    seen++;
-    const wrapped = hardenTextRun(text);
-    if (wrapped !== text) transformed++;
-    return `>${wrapped}<`;
-  });
-  const restored = out.replace(/<hz-skip data-i="(\d+)"><\/hz-skip>/g, (_, i) => skipped[+i]);
-  return { html: restored, seen, transformed };
-}
-
-// Visible text as a browser would read it: skip blocks gone, tags stripped, numeric entities
-// decoded, whitespace collapsed. Named entities are left literal, identical on both sides of the
-// comparison, so equality proves the transform changed structure only, never characters.
-function visibleText(html) {
-  return html
-    .replace(HARDEN_SKIP, " ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
-    .replace(/&#x([\da-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/​|‌|‍|⁠|﻿/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// Independent lower bound on wrappers the transform must emit: one per whitespace-free segment of
-// every non-empty text node. If a future change silently stops covering text nodes, the emitted
-// wrapper count drops below this and the build aborts.
-function countHardenableSegments(html) {
-  let n = 0;
-  for (const m of html.replace(HARDEN_SKIP, " ").matchAll(/>([^<>]+)</g)) {
-    if (m[1].trim()) n += m[1].match(/\S+/g).length;
-  }
-  return n;
-}
-
 // scramjet.all.js strips this with a hardcoded `e.slice(14)`, so the replacement must keep
 // the same length, and stay lowercase because setAttribute lowercases.
 const SCRAMJET_ATTR_PREFIX = "scramjet-attr";
@@ -1203,9 +1124,13 @@ function createScramjetStrings() {
 }
 
 // The lookarounds stop isScramjet matching inside isScramjetEnabled.
+function escapeRegExp(text) {
+  return text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+}
+
 function applyIdentifierRenames(source, renames) {
   let out = source;
-  for (const [from, to] of renames) out = out.replace(new RegExp(`(?<![\\w$])${from.replace(/\$/g, "\\$")}(?![\\w$])`, "g"), to);
+  for (const [from, to] of renames) out = out.replace(new RegExp(`(?<![\\w$])${escapeRegExp(from)}(?![\\w$])`, "g"), to);
   return out;
 }
 
@@ -1285,7 +1210,6 @@ function shouldProcessInlineScript(attrs) {
   return ["text/javascript", "application/javascript", "module"].includes(type);
 }
 
-
 function scopeHomeScript(source) {
   return `(function () {\n${source}\n})();\n`;
 }
@@ -1294,7 +1218,7 @@ async function obfuscateInlineScripts(html, htmlName) {
   const scripts = [];
   let index = 0;
 
-  const protectedHtml = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (match, attrs, source) => {
+  const protectedHtml = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (match, attrs, source) => {
     const token = `___HTML_SCRIPT_${index++}___`;
     scripts.push({ token, match, attrs, source });
     return token;
@@ -1321,6 +1245,15 @@ async function obfuscateInlineScripts(html, htmlName) {
   return output;
 }
 
+function stripComments(text) {
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<!--(?!\[if\b)[\s\S]*?-->/gi, "");
+  } while (text !== previous);
+  return text;
+}
+
 function minifyHtml(html) {
   const blocks = [];
   let index = 0;
@@ -1331,9 +1264,7 @@ function minifyHtml(html) {
     return token;
   };
 
-  let output = html
-    .replace(/<(script|style|pre|textarea)\b[\s\S]*?<\/\1>/gi, protectBlock)
-    .replace(/<!--(?!\[if\b)[\s\S]*?-->/gi, "")
+  let output = stripComments(html.replace(/<(script|style|pre|textarea)\b[\s\S]*?<\/\1>/gi, protectBlock))
     .replace(/\s{2,}/g, " ")
     .replace(/>\s+</g, "><")
     .replace(/\s+\/>/g, "/>")
@@ -1350,6 +1281,64 @@ function encodeHtmlText(text) {
   });
 }
 
+const SETTINGS_KEYWORDS = ["cloaking", "cloaked", "cloak"];
+
+function swapKeyword(text, tok) {
+  const chars = [...text];
+  const lower = text.toLowerCase();
+  const out = chars.slice();
+  let from = 0;
+  for (let idx = lower.indexOf(tok, from); idx !== -1; idx = lower.indexOf(tok, from)) {
+    from = idx + 1;
+    const picks = [];
+    for (let j = 0; j < tok.length && picks.length < 2; j++) {
+      if (KEYWORD_LOOKALIKES[chars[idx + j]] && chars[idx + j].toLowerCase() !== "l") picks.push(j);
+    }
+    if (!picks.length)
+      picks.push(
+        ...[...tok]
+          .map((_, j) => j)
+          .filter(j => KEYWORD_LOOKALIKES[chars[idx + j]])
+          .slice(0, 1),
+      );
+    for (const j of picks) out[idx + j] = KEYWORD_LOOKALIKES[chars[idx + j]];
+  }
+  return out.join("");
+}
+
+function swapSettingsKeywords(html) {
+  const blocks = [];
+  const guarded = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, block => {
+    blocks.push(block);
+    return `<kw-skip data-i="${blocks.length - 1}"></kw-skip>`;
+  });
+  const swapped = guarded.replace(/>([^<>]+)</g, (_match, text) => {
+    let out = text.replace(/&#(\d+);/g, (m, d) => (/[<>&]/.test(String.fromCodePoint(+d)) ? m : String.fromCodePoint(+d)));
+    for (const tok of SETTINGS_KEYWORDS) out = swapKeyword(out, tok);
+    return `>${out}<`;
+  });
+  return swapped.replace(/<kw-skip data-i="(\d+)"><\/kw-skip>/g, (_, i) => blocks[+i]);
+}
+
+function swapLetters(text, count) {
+  const chars = [...text];
+  const picks = [];
+  for (let j = 0; j < chars.length && picks.length < count; j++) {
+    if (PLACEHOLDER_LOOKALIKES[chars[j]]) picks.push(j);
+  }
+  for (const j of picks) chars[j] = PLACEHOLDER_LOOKALIKES[chars[j]];
+  return chars.join("");
+}
+
+function swapCloakLabels(html) {
+  const marker = html.indexOf('<option value="Thesaurus">Default</option>');
+  if (marker < 0) throw new Error("settings.html: cloak dropdown not found");
+  const start = html.lastIndexOf("<select", marker);
+  const end = html.indexOf("</select>", marker);
+  const block = html.slice(start, end).replace(/(<option\b[^>]*>)([^<]*)(<\/option>)/g, (_match, open, label, close) => open + swapLetters(label, 2) + close);
+  return html.slice(0, start) + block + html.slice(end);
+}
+
 function obfuscateTextNodes(html) {
   return html.replace(/>([^<>]+)</g, (_match, text) => {
     if (!text.trim()) return `>${text}<`;
@@ -1358,44 +1347,68 @@ function obfuscateTextNodes(html) {
 }
 
 const PLACEHOLDER_LOOKALIKES = {
-  a: "а", c: "с", e: "е", i: "і", o: "о", p: "р", x: "х", y: "у",
-  A: "А", B: "В", C: "С", E: "Е", H: "Н", K: "К", M: "М", O: "О",
-  P: "Р", T: "Т", X: "Х",
+  a: "а",
+  c: "с",
+  e: "е",
+  i: "і",
+  o: "о",
+  p: "р",
+  x: "х",
+  y: "у",
+  A: "А",
+  B: "В",
+  C: "С",
+  E: "Е",
+  H: "Н",
+  K: "К",
+  M: "М",
+  O: "О",
+  P: "Р",
+  T: "Т",
+  X: "Х",
 };
 
-const DETECTOR_TRIGGER_TOKENS = [
-  "ultraviolet", "scramjet", "baremux", "libcurl", "unblock",
-  "proxy", "epoxy", "wisp", "bare", "enter", "url",
-].sort((a, b) => b.length - a.length);
+const KEYWORD_LOOKALIKES = {
+  ...PLACEHOLDER_LOOKALIKES,
+  u: "ս",
+  U: "Ս",
+  r: "ր",
+  R: "Ր",
+  l: "Ӏ",
+  L: "Ӏ",
+  k: "к",
+};
 
-
-function triggerBreakPositions(value) {
-  const lower = value.toLowerCase();
-  const breakAfter = new Set();
-  for (const tok of DETECTOR_TRIGGER_TOKENS) {
-    let from = 0, idx;
-    while ((idx = lower.indexOf(tok, from)) !== -1) {
-      breakAfter.add(idx); 
-      from = idx + 1;
-    }
-  }
-  return breakAfter;
-}
+const DETECTOR_TRIGGER_TOKENS = ["ultraviolet", "scramjet", "baremux", "libcurl", "unblock", "proxy", "epoxy", "wisp", "bare", "enter", "url"].sort((a, b) => b.length - a.length);
 
 function obfuscatePlaceholder(value) {
   if (value.includes("&")) throw new CodecPatchError(`placeholder ${JSON.stringify(value)} contains "&". Entity-aware swaps are not implemented.`);
   const seed = fnv1a(value);
   const chars = [...value];
-  const mustBreak = triggerBreakPositions(value);
+  const lower = value.toLowerCase();
+  const keywordGlyph = new Map();
+  for (const tok of DETECTOR_TRIGGER_TOKENS) {
+    let from = 0;
+    for (let idx = lower.indexOf(tok, from); idx !== -1; idx = lower.indexOf(tok, from)) {
+      from = idx + 1;
+      for (let j = 0; j < tok.length; j++) {
+        const glyph = KEYWORD_LOOKALIKES[chars[idx + j]];
+        if (glyph) {
+          keywordGlyph.set(idx + j, glyph);
+          break;
+        }
+      }
+    }
+  }
   let out = "";
   for (let i = 0; i < chars.length; i++) {
+    if (keywordGlyph.has(i)) {
+      out += keywordGlyph.get(i);
+      continue;
+    }
     let c = chars[i];
     if ((seed + i) % 3 === 0 && PLACEHOLDER_LOOKALIKES[c]) c = PLACEHOLDER_LOOKALIKES[c];
     out += c;
-    const adjacentNonSpace = i + 1 < chars.length && /\S/.test(c) && /\S/.test(chars[i + 1]);
-    const forced = mustBreak.has(i) && adjacentNonSpace;
-    const light = (seed + i) % 4 === 1 && adjacentNonSpace;
-    if (forced || light) out += HARDEN_ZERO_WIDTH[(seed + i) % HARDEN_ZERO_WIDTH.length];
   }
   for (const tok of DETECTOR_TRIGGER_TOKENS) {
     const re = new RegExp(tok, "i");
@@ -1471,7 +1484,6 @@ async function exists(filePath) {
   }
 }
 
-
 const SCRAMJET_SHARED_NAMES = [
   { from: "scramitize", js: 1, config: 1, wasm: 2 },
   { from: "$scramerr", js: 1, config: 0, wasm: 1 },
@@ -1487,7 +1499,14 @@ function createScramjetSharedNames() {
   if (process.env.SJ_KEEP_NAMES === "1") return [];
   return SCRAMJET_SHARED_NAMES.map(entry => {
     const lead = entry.from.startsWith("$") ? "$" : "_";
-    return { ...entry, to: lead + randomBytes(Math.ceil(entry.from.length / 2)).toString("hex").slice(0, entry.from.length - 1) };
+    return {
+      ...entry,
+      to:
+        lead +
+        randomBytes(Math.ceil(entry.from.length / 2))
+          .toString("hex")
+          .slice(0, entry.from.length - 1),
+    };
   });
 }
 
@@ -1501,7 +1520,6 @@ function applyScramjetSharedNames(source, names, kind, id) {
   }
   return out;
 }
-
 
 const SCRAMJET_WASM_LABELS = [
   ["scramjet.codec.encode", 1],
@@ -1526,7 +1544,6 @@ function patchScramjetWasm(buffer, names, id) {
   return patched;
 }
 
-
 const SCRAMJET_DEBUG_PRELUDE = `;(function(){var P="[Scramjet Debug]",seen={},budget=12;
 function emit(k,l,d){if(seen[k]||budget<=0)return;seen[k]=1;budget--;try{console.error(P+" ("+(typeof document==="undefined"?"service-worker":"page")+") "+l+" "+JSON.stringify(d))}catch(e){}}
 function trim(s){return String(s||"").split(String.fromCharCode(10)).slice(0,9)}
@@ -1549,11 +1566,19 @@ const SJ_DEBUG = process.env.SJ_DEBUG === "1" || process.argv.includes("--debug"
 
 function applyScramjetDebug(source) {
   const sites = [
-    ['if((0,n.U5)("rewriterLogs",r.base))for(let e of s.errors)console.error("oxc parse error",e);return l}catch(a){if(console.warn(', 'globalThis.__sjdbg&&__sjdbg.rwok(t,o,s.errors,l);if((0,n.U5)("rewriterLogs",r.base))for(let e of s.errors)console.error("oxc parse error",e);return l}catch(a){globalThis.__sjdbg&&__sjdbg.rwfail(t,o,a,e);if(console.warn(', "rewriteJs"],
+    [
+      'if((0,n.U5)("rewriterLogs",r.base))for(let e of s.errors)console.error("oxc parse error",e);return l}catch(a){if(console.warn(',
+      'globalThis.__sjdbg&&__sjdbg.rwok(t,o,s.errors,l);if((0,n.U5)("rewriterLogs",r.base))for(let e of s.errors)console.error("oxc parse error",e);return l}catch(a){globalThis.__sjdbg&&__sjdbg.rwfail(t,o,a,e);if(console.warn(',
+      "rewriteJs",
+    ],
     ["let i=a(e,r);if(!i)return e;", "let i=a(e,r);if(!i)return e;globalThis.__sjdbg&&__sjdbg.rw(e,r,i,n.$W.prefix);", "rewriteUrl"],
-    ["{value:function(t,n){let a=new URL(n,t).href;return n.includes(\":\")", "{value:function(t,n){let a=new URL(n,t).href;globalThis.__sjdbg&&__sjdbg.imp(t,n,a);return n.includes(\":\")", "dynamic import"],
+    ['{value:function(t,n){let a=new URL(n,t).href;return n.includes(":")', '{value:function(t,n){let a=new URL(n,t).href;globalThis.__sjdbg&&__sjdbg.imp(t,n,a);return n.includes(":")', "dynamic import"],
     ["{value:function(e,t){return e.url=t,e.resolve=function(e){return new URL(e,t).href},e}", "{value:function(e,t){return globalThis.__sjdbg&&__sjdbg.meta(e,t),e.url=t,globalThis.__sjdbg&&e.url!==t&&__sjdbg.metaFail(e,t),e.resolve=function(e){return new URL(e,t).href},e}", "import.meta"],
-    ['if(h.origin===new URL(e.url).origin)throw Error("attempted to fetch from same origin - this means the site has obtained a reference to the real origin, aborting");', 'if(h.origin===new URL(e.url).origin){globalThis.__sjdbg&&__sjdbg.sw(e,t,h,s.v2);throw Error("attempted to fetch from same origin - this means the site has obtained a reference to the real origin, aborting")}', "service worker"],
+    [
+      'if(h.origin===new URL(e.url).origin)throw Error("attempted to fetch from same origin - this means the site has obtained a reference to the real origin, aborting");',
+      'if(h.origin===new URL(e.url).origin){globalThis.__sjdbg&&__sjdbg.sw(e,t,h,s.v2);throw Error("attempted to fetch from same origin - this means the site has obtained a reference to the real origin, aborting")}',
+      "service worker",
+    ],
     ["this.locationProxy=(0,a.createLocationProxy)(this,e),e[n.pX]=this}get frame(){", "this.locationProxy=(0,a.createLocationProxy)(this,e),e[n.pX]=this,globalThis.__sjdbg&&__sjdbg.client(this)}get frame(){", "client"],
   ];
   let out = source;
@@ -1563,8 +1588,6 @@ function applyScramjetDebug(source) {
   }
   return SCRAMJET_DEBUG_PRELUDE + out;
 }
-
-
 
 const SCRAMJET_FORK_VERSION = /^1\.1\.0-fixed(\.\d+)?$/;
 let scramjetChecked = false;
@@ -1608,7 +1631,19 @@ function vendorSpecs() {
       ext: ".js",
       globals: ["__uvHook", "Ultraviolet", "UVClient", "__uv$config", "__uv$cookies", "__uv"],
     },
-    { id: "uv.sw", renameUvPrefix: true, renameIdentifiers: true, renameUltraviolet: true, stripBranding: true, renameUvProperty: true, renameUvRewriters: { rewriteUrl: 1, rewriteCSS: 1, rewriteJS: 0 }, src: path.join(uvPath, "uv.sw.js"), old: "/assets/ultraviolet/uv.sw.js", ext: ".js", globals: ["UVServiceWorker", "Ultraviolet", "__uv"] },
+    {
+      id: "uv.sw",
+      renameUvPrefix: true,
+      renameIdentifiers: true,
+      renameUltraviolet: true,
+      stripBranding: true,
+      renameUvProperty: true,
+      renameUvRewriters: { rewriteUrl: 1, rewriteCSS: 1, rewriteJS: 0 },
+      src: path.join(uvPath, "uv.sw.js"),
+      old: "/assets/ultraviolet/uv.sw.js",
+      ext: ".js",
+      globals: ["UVServiceWorker", "Ultraviolet", "__uv"],
+    },
     {
       id: "uv.config",
       renameIdentifiers: true,
@@ -2121,8 +2156,14 @@ async function build() {
   console.log("Copying static/ -> dist/...");
   await cp(SRC_DIR, DIST_DIR, { recursive: true, filter: source => path.relative(SRC_DIR, source) !== path.join("decoy") });
 
-  if (NETLIFY) {
-    console.log(chalk.yellow(NETLIFY_WISP_COUNT ? `Netlify mode: ${NETLIFY_WISP.preferred.length} preferred and ${NETLIFY_WISP.fallback.length} fallback Wisp endpoint(s) from ${NETLIFY_WISP.source}, encoded into the build` : "Netlify mode: no WISP_URL, WISP_PREFERRED or WISP_FALLBACK set (.env or host environment), so users must enter a Wisp URL in Settings."));
+  if (STATIC_HOST) {
+    console.log(
+      chalk.yellow(
+        NETLIFY_WISP_COUNT
+          ? `Netlify mode: ${NETLIFY_WISP.preferred.length} preferred and ${NETLIFY_WISP.fallback.length} fallback Wisp endpoint(s) from ${NETLIFY_WISP.source}, encoded into the build`
+          : "Netlify mode: no WISP_URL, WISP_PREFERRED or WISP_FALLBACK set (.env or host environment), so users must enter a Wisp URL in Settings.",
+      ),
+    );
   }
   console.log(OBFUSCATE ? chalk.yellow("Obfuscation: ON") : chalk.yellow("Obfuscation: OFF (rename + rewrite only)"));
 
@@ -2176,8 +2217,8 @@ async function build() {
     scopes: { uv: NEW_UV_SCOPE, scramjet: NEW_SCRAMJET_SCOPE },
     sw: null,
     routes: pageRoutes,
-    wisp: NETLIFY ? { preferred: NETLIFY_WISP.preferred.length, fallback: NETLIFY_WISP.fallback.length } : wispPath,
-    ...(NETLIFY ? { netlify: true } : {}),
+    wisp: STATIC_HOST ? { preferred: NETLIFY_WISP.preferred.length, fallback: NETLIFY_WISP.fallback.length } : wispPath,
+    ...(STATIC_HOST ? { netlify: true, platform: PLATFORM } : {}),
     vendor: {},
   };
 
@@ -2203,6 +2244,7 @@ async function build() {
   // apps.json and games.json are byte-equivalent duplicates of the .min files that nothing
   // fetches, so they are dropped rather than shipped as a second plaintext copy.
   for (const name of UNUSED_JSON) await rm(path.join(DIST_DIR, "assets", "json", name), { force: true });
+  if (PLATFORM === "cloudflare-pages") await removeGhGames(path.join(DIST_DIR, "assets", "json", "games.min.json"));
 
   const jsonMoves = new Map();
   for (const name of RANDOMIZED_JSON) {
@@ -2339,6 +2381,7 @@ async function build() {
     // After the diagnostic strip, whose literals carry bare-mux occurrences of their own.
     if (spec.rewriteBaremuxStrings) source = applyBaremuxStrings(source, spec.id, baremuxStrings);
     if (spec.rewriteBaremuxStrings) source = applyBroadcastChannelRewrite(source, spec.id);
+    if (spec.rewriteBaremuxStrings) source = applyBareTransportName(source, spec.id);
     if (spec.rewriteProtocolKeys) source = applyScramjetProtocolKeys(source, protocolKeys);
     if (spec.renameIdentifiers) source = applyIdentifierRenames(source, identifierRenames);
     if (spec.sharedNames) source = applyScramjetSharedNames(source, scramjetSharedNames, spec.sharedNames, spec.id);
@@ -2401,6 +2444,7 @@ async function build() {
   let failed = 0;
   const codecFailures = [];
   const swLocalRenames = createSwLocalRenames();
+  const topLevelRenames = createTopLevelRenames();
   const handlerRenames = createHandlerRenames();
   const tabAttr = createTabAttr();
   let handlerJsCount = 0;
@@ -2429,8 +2473,15 @@ async function build() {
         if (basename === "tabs.js") output = applyTabAttr(output, tabAttr);
         if (basename === "home.js") output = scopeHomeScript(output);
         if (basename === "settings.js") output = applyActiveScramjetName(output, scramjetStrings.idb);
-        if (basename === "search.js") output = NETLIFY ? (NETLIFY_WISP_COUNT ? applyBuiltWisp(output, NETLIFY_WISP) : output) : applyWispPath(output, wispPath);
+        if (basename === "search.js") {
+          const wispKeyed = output.split("[{ wisp }]").length - 1;
+          if (wispKeyed !== 2) throw new CodecPatchError(`search.js: expected 2 "[{ wisp }]" transports, found ${wispKeyed}. Upstream changed.`);
+          output = output.replaceAll("[{ wisp }]", '[Object.fromEntries([["wisp", wisp]])]');
+          output = STATIC_HOST ? (NETLIFY_WISP_COUNT ? applyBuiltWisp(output, NETLIFY_WISP) : output) : applyWispPath(output, wispPath);
+          if (STATIC_HOST) output = patchOrFail(output, /const SERVER_FILTER = true;/, "const SERVER_FILTER = false;", "search.js server filter switch");
+        }
         if (basename === "launcher.js") output = patchOrFail(output, /const CATALOGUE_KEY = \[0\];/, `const CATALOGUE_KEY = ${JSON.stringify(catalogueKey)};`, "launcher.js catalogue key");
+        output = applyTopLevelRenames(output, basename, topLevelRenames);
         references.push({ file: `${basename} (${publicPath})`, source: output });
 
         const terserOnly = TERSER_ONLY.has(basename);
@@ -2485,8 +2536,6 @@ async function build() {
   let titleStripCount = 0;
   let titleAttrStripCount = 0;
   */
-  const hardenStats = [];
-  const WRAPPER_OPEN = /<(?:span|x-a|x-b|ab-x|s-p)>/g;
   const versionInfo = await resolveVersionInfo();
   let versionInjections = 0;
   console.log(`Settings version card: ${versionInfo.version ? `v${versionInfo.version}` : "-"} / ${versionInfo.updated ?? "-"}`);
@@ -2508,6 +2557,11 @@ async function build() {
       for (const [from, to] of scopeRewrites) html = replaceAll(html, from, to);
       html = applyRewrites(html, rewrites);
       html = replaceAll(html, 'src="/home"', `src="${pageRoutes["/home"]}"`);
+      if (PLATFORM === "cloudflare-pages" && name === "games.html") {
+        const before = html;
+        html = html.replace(/<option value="local">[\s\S]*?<\/option>\s*/, "");
+        if (html === before) throw new Error("games.html: Local category option not found. Upstream changed.");
+      }
 
       const proxyChoice = applyProxyChoiceValues(html);
       html = proxyChoice.source;
@@ -2523,23 +2577,13 @@ async function build() {
         versionInjections += injected.count;
       }
 
-      const beforeHarden = html;
-      const hardened = hardenTextNodes(html);
-      html = hardened.html;
-      const segments = countHardenableSegments(beforeHarden);
-      const wrappersBefore = (beforeHarden.match(WRAPPER_OPEN) || []).length;
-      const wrappersAfter = (html.match(WRAPPER_OPEN) || []).length;
-      const wrappersAdded = wrappersAfter - wrappersBefore;
-      if (visibleText(beforeHarden) !== visibleText(html)) throw new Error(`${name}: text hardening altered visible text. Aborting.`);
-      if (wrappersAdded < segments) throw new Error(`${name}: text hardening under-covered, ${wrappersAdded} wrappers for ${segments} text segments. Upstream changed.`);
-      hardenStats.push({ name, seen: hardened.seen, transformed: hardened.transformed, segments, wrappersAdded });
-
       //       const analytics = replaceAnalytics(html, analyticsPaths.loader);
       //       html = analytics.html;
       //       if (analytics.id) analyticsIds.add(analytics.id);
 
       references.push({ file: name, source: html });
 
+      if (name === "settings.html") html = swapSettingsKeywords(swapCloakLabels(html));
       if (OBFUSCATE_HTML) html = await obfuscateHtml(html, name);
       await writeFile(htmlPath, html, "utf8");
       console.log(chalk.green(`  + ${name}${OBFUSCATE_HTML ? " (html-obfuscated)" : ""}`));
@@ -2552,8 +2596,6 @@ async function build() {
   if (proxyChoiceHtml !== PROXY_CHOICE_COUNTS.html) throw new Error(`expected ${PROXY_CHOICE_COUNTS.html} proxy selector literals in HTML, replaced ${proxyChoiceHtml}. Update PROXY_CHOICE_COUNTS.`);
   if (handlerHtmlCount !== INLINE_HANDLER_HTML_COUNT) throw new Error(`expected ${INLINE_HANDLER_HTML_COUNT} inline-handler attributes in HTML, rewrote ${handlerHtmlCount}. Upstream changed.`);
   if (versionInjections !== VERSION_TOKEN_COUNT) throw new Error(`expected ${VERSION_TOKEN_COUNT} version tokens injected into settings.html, injected ${versionInjections}. Upstream changed.`);
-  for (const s of hardenStats.sort((a, b) => a.name.localeCompare(b.name))) console.log(`  text hardening: ${s.name} -> ${s.transformed}/${s.seen} nodes, ${s.wrappersAdded} wrappers`);
-
   //   if (analyticsIds.size > 1) throw new Error(`HTML pages disagree on the analytics id: ${[...analyticsIds].join(", ")}`);
   //   if (analyticsIds.size === 1) {
   //     manifest.analytics = { id: [...analyticsIds][0], ...analyticsPaths };
@@ -2563,9 +2605,10 @@ async function build() {
   //   }
 
   await mkdir(RUNTIME_DIR, { recursive: true });
+  await writeFile(path.join(DIST_DIR, ".assetsignore"), ".runtime\n", "utf8");
   await writeFile(path.join(RUNTIME_DIR, "vendor-map.cjs"), `"use strict";\n// Generated by build.js on every build. Do not edit; do not serve.\nmodule.exports = ${JSON.stringify(manifest, null, 2)};\n`, "utf8");
   await verifyRuntimeMap(manifest);
-  if (NETLIFY) {
+  if (STATIC_HOST) {
     const redirects = buildRedirects(manifest.routes);
     for (const clean of Object.keys(manifest.routes)) if (!(await exists(path.join(DIST_DIR, `${clean}.html`)))) throw new Error(`_redirects: ${clean}.html is not in dist/`);
     await writeFile(path.join(DIST_DIR, "_redirects"), redirects, "utf8");
@@ -2596,6 +2639,13 @@ async function build() {
   for (const spec of specs) for (const name of spec.globals ?? []) if (name.startsWith(UV_PREFIX) && !gateRenames.has(name)) gateRenames.set(name, name.replace(UV_PREFIX, uvPrefixName));
   const { checkedReferences } = await verifyBuild({ manifest, specs, emitted, references, distJsFiles, /* serverRoutes: manifest.analytics ? [manifest.analytics.loader] : [], */ identifierRenames: gateRenames, swLocalRenames });
   console.log(chalk.green(`  all checks passed (${emitted.size} emitted assets, ${distJsFiles.length} scripts parsed, ${checkedReferences} asset references resolved across ${references.length} files)`));
+
+  if (STATIC_HOST) {
+    for (const [clean, token] of Object.entries(manifest.routes)) {
+      await rename(path.join(DIST_DIR, `${clean.slice(1)}.html`), path.join(DIST_DIR, `${token.slice(1)}.html`));
+    }
+    console.log(chalk.green(`  netlify: renamed ${Object.keys(manifest.routes).length} page(s) to their route tokens`));
+  }
 
   console.log(chalk.green("\nBuild complete -> dist/"));
   console.log(chalk.blue(`\nBuild id: ${manifest.build}  scope: ${NEW_UV_SCOPE}  scramjet: ${NEW_SCRAMJET_SCOPE}  sw: ${manifest.sw}`));

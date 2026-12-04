@@ -114,7 +114,15 @@ async function encodeUrl(url, proxyOverride) {
   return `/uv/${__uv$config.encodeUrl ? __uv$config.encodeUrl(url) : window.encode.xor(url)}`;
 }
 
+function customWispUrl() {
+  const custom = store.get("wisp-url")?.trim();
+  return custom && /^wss?:\/\//i.test(custom) ? custom : null;
+}
+
+const SERVER_FILTER = true;
+
 async function checkBlocked(url) {
+  if (!SERVER_FILTER || customWispUrl()) return null;
   let host;
   try {
     const parsed = new URL(url, window.location.origin);
@@ -149,7 +157,8 @@ async function navigate(value, path, proxyOverride) {
 
   let url = value.trim();
   const engine = store.get("engine");
-  const searchUrl = engine ? engine : "https://search.brave.com/search?q=";
+  const defaultEngine = location.hostname.endsWith(".workers.dev") ? "https://www.google.com/search?q=" : "https://search.brave.com/search?q=";
+  const searchUrl = engine ? engine : defaultEngine;
 
   if (!isValidUrl(url)) {
     url = searchUrl + url;
@@ -199,12 +208,13 @@ function isValidUrl(val = "") {
 
   const BUILT_WISP = null;
 
-  function unpackWisp(pieces, key) {
+  function unpackWisp(pieces, keyText) {
     const parts = [...pieces]
       .sort((a, b) => a[0] - b[0])
       .map(([, text]) => {
-        const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-        return Uint8Array.from(binary, char => char.charCodeAt(0));
+        let base64 = "";
+        for (let i = 0; i < text.length; i++) base64 += String.fromCharCode(text.charCodeAt(i) ^ keyText.charCodeAt(i % keyText.length));
+        return Uint8Array.from(atob(base64), char => char.charCodeAt(0));
       });
     const bytes = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
     let at = 0;
@@ -212,15 +222,19 @@ function isValidUrl(val = "") {
       bytes.set(part, at);
       at += part.length;
     }
-    for (let i = 0; i < bytes.length; i++) bytes[i] ^= key[i % key.length];
     return new TextDecoder().decode(bytes);
   }
 
   const wispReachable = url =>
     new Promise(resolve => {
       let socket;
+      let settled = false;
+      let stableTimer;
       const done = ok => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        clearTimeout(stableTimer);
         try {
           socket?.close();
         } catch {}
@@ -229,29 +243,45 @@ function isValidUrl(val = "") {
       const timer = setTimeout(() => done(false), 5000);
       try {
         socket = new WebSocket(url);
-        socket.onopen = () => done(true);
+        socket.binaryType = "arraybuffer";
+        socket.onmessage = () => {
+          if (!stableTimer) stableTimer = setTimeout(() => done(true), 1000);
+        };
         socket.onerror = () => done(false);
+        socket.onclose = () => done(false);
       } catch {
         done(false);
       }
     });
 
-  async function pickBuiltWisp() {
-    const lists = [BUILT_WISP.p, BUILT_WISP.f].map(list => list.map(pieces => unpackWisp(pieces, BUILT_WISP.k)));
-    const all = lists.flat();
-    if (all.length === 1) return all[0];
-    for (const list of lists) {
-      if (!list.length) continue;
-      const reachable = await Promise.all(list.map(wispReachable));
-      const index = reachable.indexOf(true);
-      if (index >= 0) return list[index];
+  function builtWispCandidates(excluded = []) {
+    const all = [BUILT_WISP.p, BUILT_WISP.f].flatMap(list => list.map(pieces => unpackWisp(pieces, BUILT_WISP.k)));
+    return all.filter(url => !excluded.includes(url));
+  }
+
+  async function pickBuiltWisp(excluded = []) {
+    const candidates = builtWispCandidates(excluded);
+    if (candidates.length === 0) return builtWispCandidates()[0];
+    if (candidates.length === 1) return candidates[0];
+    let ordered = candidates;
+    const remembered = store.get("wisp-choice");
+    if (remembered && candidates.length > 1) {
+      const hashes = await Promise.all(candidates.map(hashSignature));
+      const index = hashes.indexOf(remembered);
+      if (index > 0) ordered = [candidates[index], ...candidates.slice(0, index), ...candidates.slice(index + 1)];
     }
-    return all[0];
+    for (const url of ordered) {
+      if (await wispReachable(url)) {
+        store.set("wisp-choice", await hashSignature(url));
+        return url;
+      }
+    }
+    return ordered[0];
   }
 
   async function getWispUrl() {
-    const custom = store.get("wisp-url")?.trim();
-    if (custom && /^wss?:\/\//i.test(custom)) return custom;
+    const custom = customWispUrl();
+    if (custom) return custom;
     if (BUILT_WISP) return pickBuiltWisp();
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     return `${protocol}://${location.host}/wisp/`;
@@ -296,19 +326,52 @@ function isValidUrl(val = "") {
     store.set("transport-signature", signature);
   }
 
+  let activeConnection = null;
+  let activeWisp = null;
+  let lastFailover = 0;
+  let failoverRunning = false;
+
+  async function applyWispTransport(connection, wisp) {
+    if (store.get("transport") === "libcurl") {
+      await ensureTransport(connection, vendor.libcurl, [{ websocket: wisp }], `${vendor.libcurl}|${wisp}`);
+    } else if (customWispUrl()) {
+      await ensureTransport(connection, vendor.epoxy, [{ wisp }], `${vendor.epoxy}|${wisp}`);
+    } else {
+      await ensureTransport(connection, vendor.epoxy, [{ wisp }], `${vendor.epoxy}|${wisp}|block-aware`, blockAwareEpoxy(vendor.epoxy));
+    }
+  }
+
+  async function failOverWisp() {
+    if (!activeConnection || !BUILT_WISP || customWispUrl() || failoverRunning) return;
+    if (Date.now() - lastFailover < 5000) return;
+    failoverRunning = true;
+    try {
+      const failed = activeWisp;
+      const next = await pickBuiltWisp([failed]);
+      if (next === failed) return;
+      activeWisp = next;
+      lastFailover = Date.now();
+      await applyWispTransport(activeConnection, next);
+    } catch {
+    } finally {
+      failoverRunning = false;
+    }
+  }
+
   async function init() {
     const [{ BareMuxConnection }, { ScramjetController }] = await Promise.all([import(vendor.baremux), window.$scramjetLoadController()]);
 
     const scramjet = new ScramjetController(self.__scramjet$config);
     await scramjet.init();
 
-    const wisp = await getWispUrl();
     const connection = new BareMuxConnection(vendor.baremuxWorker);
-    if (store.get("transport") === "libcurl") {
-      await ensureTransport(connection, vendor.libcurl, [{ websocket: wisp }], `${vendor.libcurl}|${wisp}`);
-    } else {
-      await ensureTransport(connection, vendor.epoxy, [{ wisp }], `${vendor.epoxy}|${wisp}|block-aware`, blockAwareEpoxy(vendor.epoxy));
-    }
+    activeConnection = connection;
+    activeWisp = await getWispUrl();
+    await applyWispTransport(connection, activeWisp);
+
+    navigator.serviceWorker?.addEventListener("message", event => {
+      if (event.data?.type === "wisp-failed") failOverWisp();
+    });
 
     window.__urls = {
       encodeUrl: url => scramjet.encodeUrl(url),

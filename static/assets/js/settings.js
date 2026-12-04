@@ -1,4 +1,3 @@
-
 function tokenizeDropdowns() {
   const nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -174,6 +173,14 @@ document.addEventListener("DOMContentLoaded", () => {
   if (store.get("ab") === "true") {
     document.getElementById("ab-settings-switch").checked = true;
   }
+
+  const shellSwitch = document.getElementById("shell-settings-switch");
+  shellSwitch.checked = store.get("shell") === "true";
+  shellSwitch.addEventListener("change", function () {
+    if (this.checked) store.set("shell", "true");
+    else store.remove("shell");
+    window.applyShell?.();
+  });
 
   const themeDropdown = document.getElementById("theme-dropdown");
   themeDropdown.value = store.get("theme") || "default";
@@ -667,9 +674,10 @@ function handleDropdownChange(selectElement) {
 function safeCloakIcon(raw) {
   try {
     const parsed = new URL(raw);
-    return ["https:", "http:", "data:"].includes(parsed.protocol) ? parsed.href : null;
+    if (parsed.protocol === "data:") return /^data:image\/(?!svg)/i.test(raw) ? parsed.href : null;
+    return ["https:", "http:"].includes(parsed.protocol) ? parsed.href : null;
   } catch {
-    return raw.includes(":") ? null : raw;
+    return /^(?!\/\/)[\w\-./~%]+$/.test(raw) ? raw : null;
   }
 }
 
@@ -741,7 +749,7 @@ function openAboutBlank() {
     return;
   }
   if (navigator.userAgent.includes("Firefox")) {
-    alert("AB cloak is not supported in Firefox.");
+    alert("AB сlоak is not supported in Firefox.");
     return;
   }
 
@@ -902,7 +910,6 @@ function getRandomURL() {
   return urls[Math.floor(Math.random() * urls.length)];
 }
 
-
 const STORAGE_TIMEOUT_MS = 5000;
 const ACTIVE_SCRAMJET_DB_NAME = "$scramjet";
 let storageTaskRunning = false;
@@ -1048,7 +1055,6 @@ async function resetProxyData() {
     message: `Reset finished with ${level === "error" ? "problems" : "warnings"}. ${problems.map(problem => problem.text).join(" ")} Reload the page or reopen the site after fixing these.`,
   };
 }
-
 
 function storageText(text) {
   return typeof window.laceTitle === "function" ? window.laceTitle(text, false) : text;
