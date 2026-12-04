@@ -15,17 +15,28 @@ const noMimeExts = new Set([".unityweb"]);
 
 export const ghGamesProxies = () => ({ ...ghGamesBases });
 
+function resolveTarget(reqPath, bases) {
+  for (const [prefix, baseUrl] of Object.entries(bases)) {
+    if (!reqPath.startsWith(prefix)) continue;
+    let candidate;
+    try {
+      candidate = new URL(baseUrl + reqPath.slice(prefix.length));
+    } catch {
+      return null;
+    }
+    if (!candidate.href.startsWith(baseUrl)) return null;
+    candidate.search = "";
+    candidate.hash = "";
+    return candidate.href;
+  }
+  return null;
+}
+
 export function mountGhGames(app, bases = ghGamesBases) {
   app.get("/gh-games/:path(*)", async (req, res, next) => {
     try {
       const reqPath = "/gh-games/" + req.params.path;
-      let reqTarget;
-      for (const [prefix, baseUrl] of Object.entries(bases)) {
-        if (reqPath.startsWith(prefix)) {
-          reqTarget = baseUrl + reqPath.slice(prefix.length);
-          break;
-        }
-      }
+      const reqTarget = resolveTarget(reqPath, bases);
       if (!reqTarget) return next();
 
       const upstreamHeaders = {};
@@ -41,14 +52,17 @@ export function mountGhGames(app, bases = ghGamesBases) {
         return next();
       }
 
-      const ext = path.extname(reqTarget);
-      const contentType = noMimeExts.has(ext) ? "application/octet-stream" : mime.getType(ext);
+      const ext = path.extname(new URL(reqTarget).pathname);
+      const contentType = noMimeExts.has(ext)
+        ? "application/octet-stream"
+        : (mime.getType(ext) ?? "application/octet-stream");
 
       const etag = asset.headers.get("etag");
       const lastModified = asset.headers.get("last-modified");
 
       res.writeHead(200, {
         "Content-Type": contentType,
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "public, max-age=31536000, immutable",
         ...(etag && { ETag: etag }),
         ...(lastModified && { "Last-Modified": lastModified }),
