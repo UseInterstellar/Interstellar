@@ -99,6 +99,31 @@ input:focus {
    animation: splashSwitch 0.35s ease;
 }
 
+.home-footer {
+   position: fixed;
+   left: 0;
+   right: 0;
+   bottom: 0;
+   z-index: 1;
+   padding: 12px 16px;
+   text-align: center;
+   font-family: "Poppins", sans-serif;
+   font-size: 12px;
+   letter-spacing: 0.04em;
+   color: var(--text-muted);
+   opacity: 0.6;
+   pointer-events: none;
+   transition: opacity var(--transition);
+}
+
+.home-footer span {
+   pointer-events: auto;
+}
+
+.home-footer:hover {
+   opacity: 1;
+}
+
 @keyframes splashSwitch {
    from {
       opacity: 0;

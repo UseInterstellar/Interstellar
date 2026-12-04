@@ -9,7 +9,7 @@ import "dotenv/config";
 import JavaScriptObfuscator from "javascript-obfuscator";
 import { minify } from "terser";
 import { ghGamesProxies } from "./games.js";
-import { injectVersionInfo, resolveVersionInfo, VERSION_TOKEN_COUNT } from "./version.js";
+import { FOOTER_TOKEN_COUNT, injectFooterInfo, injectVersionInfo, resolveVersionInfo, VERSION_TOKEN_COUNT } from "./version.js";
 import { createShiftedInterFont, createTextFontRuntime } from "./build/interstellar-font.js";
 
 const OBFUSCATOR_PROMO_PATTERN = /\[javascript-obfuscator\]|JavaScript Obfuscator Pro|obfuscator\.io/i;
@@ -2712,6 +2712,7 @@ async function build() {
   */
   const versionInfo = await resolveVersionInfo();
   let versionInjections = 0;
+  let footerInjections = 0;
   console.log(`Settings version card: ${versionInfo.version ? `v${versionInfo.version}` : "-"} / ${versionInfo.updated ?? "-"}`);
   console.log(`\nUpdating ${htmlFiles.length} HTML files${OBFUSCATE_HTML ? " + obfuscating" : ""}...\n`);
 
@@ -2751,6 +2752,12 @@ async function build() {
         versionInjections += injected.count;
       }
 
+      if (name === "home.html") {
+        const injected = injectFooterInfo(html, versionInfo, buildId);
+        html = injected.html;
+        footerInjections += injected.count;
+      }
+
       //       const analytics = replaceAnalytics(html, analyticsPaths.loader);
       //       html = analytics.html;
       //       if (analytics.id) analyticsIds.add(analytics.id);
@@ -2770,6 +2777,7 @@ async function build() {
   if (proxyChoiceHtml !== PROXY_CHOICE_COUNTS.html) throw new Error(`expected ${PROXY_CHOICE_COUNTS.html} proxy selector literals in HTML, replaced ${proxyChoiceHtml}. Update PROXY_CHOICE_COUNTS.`);
   if (handlerHtmlCount !== INLINE_HANDLER_HTML_COUNT) throw new Error(`expected ${INLINE_HANDLER_HTML_COUNT} inline-handler attributes in HTML, rewrote ${handlerHtmlCount}. Upstream changed.`);
   if (versionInjections !== VERSION_TOKEN_COUNT) throw new Error(`expected ${VERSION_TOKEN_COUNT} version tokens injected into settings.html, injected ${versionInjections}. Upstream changed.`);
+  if (footerInjections !== FOOTER_TOKEN_COUNT) throw new Error(`expected ${FOOTER_TOKEN_COUNT} footer tokens injected into home.html, injected ${footerInjections}. Upstream changed.`);
   //   if (analyticsIds.size > 1) throw new Error(`HTML pages disagree on the analytics id: ${[...analyticsIds].join(", ")}`);
   //   if (analyticsIds.size === 1) {
   //     manifest.analytics = { id: [...analyticsIds][0], ...analyticsPaths };

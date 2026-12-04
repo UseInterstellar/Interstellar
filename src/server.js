@@ -8,7 +8,7 @@ import mime from "mime";
 import config from "../config.js";
 // import { mountAnalytics } from "./analytics.js";
 import { ghGamesProxies, mountGhGames } from "./games.js";
-import { injectVersionInfo, resolveVersionInfo } from "./version.js";
+import { injectFooterInfo, injectVersionInfo, resolveVersionInfo } from "./version.js";
 import { handleWispUpgrade } from "./workers/wisp.js";
 
 const IS_WORKERS = typeof WebSocketPair !== "undefined";
@@ -194,6 +194,9 @@ async function startNodeServer() {
       const sendSettings = (_req, res) => res.type("html").send(settingsHtml);
       app.get("/settings", sendSettings);
       app.get("/settings.html", sendSettings);
+      const homeHtml = injectFooterInfo(readFileSync(path.join(SERVE_DIR, "home.html"), "utf8"), info, "dev").html;
+      const sendHome = (_req, res) => res.type("html").send(homeHtml);
+      for (const route of ["/", "/home", "/home.html"]) app.get(route, sendHome);
     } catch (err) {
       console.warn(chalk.yellow(`Settings version injection skipped, serving placeholders: ${err.message}`));
     }

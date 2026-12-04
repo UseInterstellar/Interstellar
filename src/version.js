@@ -87,6 +87,23 @@ export async function resolveVersionInfo() {
   return { version, updated: ms === null ? null : formatCommitDate(ms) };
 }
 
+
+export const FOOTER_TOKEN_COUNT = 2;
+
+export function injectFooterInfo(html, info, buildId) {
+  const values = [
+    ["{{VERSION}}", info.version ? `v${info.version}` : "-"],
+    ["{{BUILD_ID}}", buildId || "-"],
+  ];
+  let out = html;
+  for (const [token, value] of values) {
+    const occurrences = out.split(token).length - 1;
+    if (occurrences !== 1) throw new Error(`home.html: expected exactly one ${token}, found ${occurrences}. Upstream changed.`);
+    out = out.replace(token, () => escapeHtmlText(value));
+  }
+  return { html: out, count: values.length };
+}
+
 export function injectVersionInfo(html, info) {
   let count = 0;
   let out = html;
