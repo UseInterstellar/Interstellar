@@ -11,6 +11,8 @@
 
     limits: { singleTab: 4, multiTab: 8 },
 
+    barCooldown: 5 * MINUTE,
+
     schedule: {
       firstAfter: 5 * MINUTE,
       afterFirst: 10 * MINUTE,
@@ -35,7 +37,7 @@
     },
 
     guards: {
-      oversized: { mode: "shrink", triggerShare: 0.25, targetShare: 0.12, minScale: 0.3, origin: "bottom right" },
+      oversized: { mode: "off", triggerShare: 0.25, targetShare: 0.12, minScale: 0.3, origin: "bottom right" },
       frameLog: 10,
     },
   };
@@ -331,7 +333,19 @@
     }
   }
 
+  const BARS_KEY = "adBarsAt";
+  function barsOnCooldown() {
+    try {
+      const now = Date.now();
+      const last = Number(localStorage.getItem(BARS_KEY) || 0);
+      if (now - last < CONFIG.barCooldown && now >= last) return true;
+      localStorage.setItem(BARS_KEY, String(now));
+    } catch {}
+    return false;
+  }
+
   async function startBars() {
+    if (barsOnCooldown()) return;
     const loaded = [];
     for (const url of CONFIG.socialBars) {
       const result = await loadBar(url);
