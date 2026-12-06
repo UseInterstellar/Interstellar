@@ -85,9 +85,7 @@ function parseFormat12(table, map) {
 }
 
 function buildFormat4(map) {
-  const entries = [...map]
-    .filter(([codepoint, glyph]) => codepoint < BMP_LIMIT && glyph > 0)
-    .sort(([a], [b]) => a - b);
+  const entries = [...map].filter(([codepoint, glyph]) => codepoint < BMP_LIMIT && glyph > 0).sort(([a], [b]) => a - b);
   const segments = [];
   for (const [codepoint, glyph] of entries) {
     const last = segments.at(-1);
@@ -187,9 +185,7 @@ function buildCmap(fontMap) {
 function rebuildFont(source, cmap) {
   const tables = fontTables(source);
   if (!tables.has("head") || !tables.has("cmap")) throw new Error("Inter source must be an OpenType TrueType font");
-  const entries = [...tables.entries()]
-    .filter(([tag]) => tag !== "DSIG")
-    .map(([tag, table]) => [tag, tag === "cmap" ? cmap : Buffer.from(table.data)]);
+  const entries = [...tables.entries()].filter(([tag]) => tag !== "DSIG").map(([tag, table]) => [tag, tag === "cmap" ? cmap : Buffer.from(table.data)]);
   const count = entries.length;
   const header = Buffer.from(source.subarray(0, 12 + count * 16));
   const outputParts = [header];
@@ -456,6 +452,5 @@ export function createTextFontRuntime(encode, decode, names) {
   })();`
     .replaceAll("__FONT_FAMILY__", names.family)
     .replaceAll("__FONT_ATTR__", names.attr)
-    .replaceAll("__TITLE_ATTR__", names.title)
-;
+    .replaceAll("__TITLE_ATTR__", names.title);
 }

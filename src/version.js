@@ -87,7 +87,6 @@ export async function resolveVersionInfo() {
   return { version, updated: ms === null ? null : formatCommitDate(ms) };
 }
 
-
 export const FOOTER_TOKEN_COUNT = 2;
 
 export function injectFooterInfo(html, info, buildId) {

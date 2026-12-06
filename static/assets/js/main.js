@@ -200,7 +200,7 @@ window.BACKGROUND_LIBRARY = {
 
 if (self.__lite) window.BACKGROUND_LIBRARY = {};
 
-window.backgroundUrlFor = key =>(key && window.BACKGROUND_LIBRARY[key]?.url) || "";
+window.backgroundUrlFor = key => (key && window.BACKGROUND_LIBRARY[key]?.url) || "";
 
 Object.defineProperty(window, "isInTabMode", { get: () => Boolean(document.getElementById("frame-container")) });
 

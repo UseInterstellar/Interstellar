@@ -352,7 +352,6 @@ export function mountMasqr(app, { decoyBase, decoySet = "default", secureCookie 
     });
   };
 
-
   app.use((req, res, next) => {
     if (gated(req)) res.vary("Cookie");
     next();

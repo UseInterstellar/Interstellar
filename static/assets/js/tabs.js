@@ -495,17 +495,24 @@ document.addEventListener("DOMContentLoaded", () => {
     closeDrawerOnPhone();
   });
 
-  document.getElementById("search-form")?.addEventListener("submit", event => {
-    const input = document.getElementById("input");
-    const typed = addressBar.stripZeroWidth(input?.value ?? "").trim().toLowerCase();
-    const page = Object.values(addressBar.INTERNAL_PAGES).find(p => p.typeUrl === typed);
-    if (!page) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    input.value = "";
-    input.blur();
-    createNewTab(page.route);
-  }, true);
+  document.getElementById("search-form")?.addEventListener(
+    "submit",
+    event => {
+      const input = document.getElementById("input");
+      const typed = addressBar
+        .stripZeroWidth(input?.value ?? "")
+        .trim()
+        .toLowerCase();
+      const page = Object.values(addressBar.INTERNAL_PAGES).find(p => p.typeUrl === typed);
+      if (!page) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      input.value = "";
+      input.blur();
+      createNewTab(page.route);
+    },
+    true,
+  );
 
   function resolveStoredUrl(value) {
     if (!value) return null;

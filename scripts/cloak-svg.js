@@ -7,8 +7,7 @@ import mime from "mime";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DECOY = path.join(ROOT, "static", "decoy");
 
-const escapeAttr = text =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r/g, "&#13;").replace(/\n/g, "&#10;").replace(/\t/g, "&#9;");
+const escapeAttr = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r/g, "&#13;").replace(/\n/g, "&#10;").replace(/\t/g, "&#9;");
 
 function walkHtml(dir, base = dir, out = []) {
   for (const name of readdirSync(dir)) {

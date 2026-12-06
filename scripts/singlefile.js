@@ -183,7 +183,7 @@ function parseRedirects(distDir) {
 }
 
 const DEBUG_NAV = process.argv.includes("--debug-nav")
-  ? "(function(){var t0=Date.now(),L=function(){try{console.log.apply(console,[\"[ISDBG]\",Date.now()-t0].concat([].slice.call(arguments)))}catch(e){}},d=0;try{for(var x=window;x!==x.parent;x=x.parent)d++}catch(e){}var H=function(){try{return location.href.slice(-70)}catch(e){return\"?\"}};L(\"doc-v3\",\"depth\",d,H());addEventListener(\"beforeunload\",function(){L(\"unload\",\"depth\",d,H())});if(window.navigation)navigation.addEventListener(\"navigate\",function(e){L(\"navigate\",e.navigationType,e.destination.url.slice(-70),\"user\",e.userInitiated)});document.addEventListener(\"load\",function(e){var f=e.target;if(f&&f.tagName===\"IFRAME\"){var h=\"?\";try{h=f.contentWindow.location.href.slice(-70)}catch(z){h=\"(x-origin)\"}L(\"iframe-load\",(f.className||\"\").slice(0,20),(f.getAttribute(\"src\")||\"\").slice(-60),h)}},true);new MutationObserver(function(m){m.forEach(function(r){if(r.attributeName===\"src\"){L(\"src-set\",(r.target.getAttribute(\"src\")||\"\").slice(-70))}if(r.type===\"childList\"){r.addedNodes.forEach(function(n){if(n.tagName===\"IFRAME\")L(\"iframe-added\",(n.getAttribute(\"src\")||\"\").slice(-70))})}})}).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:[\"src\"]});var seen=new WeakSet(),cnt=0,walk=function(w,dp,path){try{var fs=w.document.querySelectorAll(\"iframe,frame\");for(var i=0;i<fs.length;i++){var f=fs[i];if(!seen.has(f)){seen.add(f);if(++cnt<=40){var src=\"\";try{src=(f.getAttribute(\"src\")||\"\").slice(-80)}catch(z){}var host=\"\";try{host=f.contentWindow.location.href.slice(-50)}catch(z){host=\"(x)\"}L(\"nested-frame\",\"d\"+dp,\"id=\"+(f.id||\"\").slice(0,20),\"cls=\"+(f.className||\"\").slice(0,20),\"src=\"+src,\"now=\"+host,\"in=\"+path)}}try{walk(f.contentWindow,dp+1,(f.getAttribute(\"src\")||\"\").slice(-30))}catch(z){}}}catch(e){}};setInterval(function(){walk(window,1,\"host\")},200);var last={},c2=0,w2=function(w,p){try{var t=w.performance.timeOrigin;if(last[p]!==t){last[p]=t;if(++c2<=60)L(\"doc-new\",\"p=\"+p,w.location.href.slice(-70),\"rs=\"+w.document.readyState,\"kids=\"+w.length)}for(var i=0;i<w.length;i++)w2(w[i],p+\".\"+i)}catch(e){}};setInterval(function(){w2(window,\"t\")},30);if(navigator.serviceWorker){navigator.serviceWorker.addEventListener(\"message\",function(e){if(e.data&&e.data.isdbg)L.apply(null,e.data.isdbg)});try{navigator.serviceWorker.startMessages()}catch(z){}}})();"
+  ? '(function(){var t0=Date.now(),L=function(){try{console.log.apply(console,["[ISDBG]",Date.now()-t0].concat([].slice.call(arguments)))}catch(e){}},d=0;try{for(var x=window;x!==x.parent;x=x.parent)d++}catch(e){}var H=function(){try{return location.href.slice(-70)}catch(e){return"?"}};L("doc-v3","depth",d,H());addEventListener("beforeunload",function(){L("unload","depth",d,H())});if(window.navigation)navigation.addEventListener("navigate",function(e){L("navigate",e.navigationType,e.destination.url.slice(-70),"user",e.userInitiated)});document.addEventListener("load",function(e){var f=e.target;if(f&&f.tagName==="IFRAME"){var h="?";try{h=f.contentWindow.location.href.slice(-70)}catch(z){h="(x-origin)"}L("iframe-load",(f.className||"").slice(0,20),(f.getAttribute("src")||"").slice(-60),h)}},true);new MutationObserver(function(m){m.forEach(function(r){if(r.attributeName==="src"){L("src-set",(r.target.getAttribute("src")||"").slice(-70))}if(r.type==="childList"){r.addedNodes.forEach(function(n){if(n.tagName==="IFRAME")L("iframe-added",(n.getAttribute("src")||"").slice(-70))})}})}).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:["src"]});var seen=new WeakSet(),cnt=0,walk=function(w,dp,path){try{var fs=w.document.querySelectorAll("iframe,frame");for(var i=0;i<fs.length;i++){var f=fs[i];if(!seen.has(f)){seen.add(f);if(++cnt<=40){var src="";try{src=(f.getAttribute("src")||"").slice(-80)}catch(z){}var host="";try{host=f.contentWindow.location.href.slice(-50)}catch(z){host="(x)"}L("nested-frame","d"+dp,"id="+(f.id||"").slice(0,20),"cls="+(f.className||"").slice(0,20),"src="+src,"now="+host,"in="+path)}}try{walk(f.contentWindow,dp+1,(f.getAttribute("src")||"").slice(-30))}catch(z){}}}catch(e){}};setInterval(function(){walk(window,1,"host")},200);var last={},c2=0,w2=function(w,p){try{var t=w.performance.timeOrigin;if(last[p]!==t){last[p]=t;if(++c2<=60)L("doc-new","p="+p,w.location.href.slice(-70),"rs="+w.document.readyState,"kids="+w.length)}for(var i=0;i<w.length;i++)w2(w[i],p+"."+i)}catch(e){}};setInterval(function(){w2(window,"t")},30);if(navigator.serviceWorker){navigator.serviceWorker.addEventListener("message",function(e){if(e.data&&e.data.isdbg)L.apply(null,e.data.isdbg)});try{navigator.serviceWorker.startMessages()}catch(z){}}})();'
   : "";
 const loaderSource = ({ cacheName, origName = null, smallEdition = false }) => `const P=${JSON.stringify(PLACEHOLDER)},D=new URL(".",location.href).pathname.slice(0,-1),C=${JSON.stringify(cacheName)},T={},V=new URL(registration.scope).pathname==D+"/",A=self.addEventListener.bind(self);
 self.__B=D;const X=${JSON.stringify(DEBUG_NAV)},dl=(...a)=>{try{clients.matchAll({includeUncontrolled:true}).then(cs=>cs.forEach(c=>c.postMessage({isdbg:a})))}catch(_){}};
@@ -212,7 +212,10 @@ const w=p.endsWith("/")?p.slice(0,-1):p,h=await c.match(p,{ignoreSearch:true})||
 const MAX_PACK = 64 * 1024 * 1024;
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
 const downloadScript = ({ source, key }) => `
-${DEBUG_NAV ? "" : `
+${
+  DEBUG_NAV
+    ? ""
+    : `
   // Servers that do not answer make the transport log errors, some after the download is done. None of that belongs in the console.
   const NOISE = /Hyper client|Wisp|websocket|closure invoked|wbindgen/i;
   const noisy = value => NOISE.test(String(value && value.message || value));
@@ -222,7 +225,8 @@ ${DEBUG_NAV ? "" : `
   }
   addEventListener("error", event => { if (noisy(event.message) || noisy(event.error)) event.preventDefault(); });
   addEventListener("unhandledrejection", event => { if (noisy(event.reason)) event.preventDefault(); });
-`}
+`
+}
   const downloadWith = async (say, known) => {
     const unbase = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
     const key = unbase(${JSON.stringify(key)});
@@ -396,7 +400,9 @@ export const bootScript = ({ cacheName, loaderName, count, defaults = null, exte
         await Promise.all(index.slice(i, i + 16).map(([path, type, at, size]) => cache.put(path, new Response(bytes.slice(start + at, start + at + size), { headers: { "content-type": type } }))));
       }
     };
-${external ? `    // A newer pack found by an earlier visit waits in the cache. It is put in place here, before the app starts.
+${
+  external
+    ? `    // A newer pack found by an earlier visit waits in the cache. It is put in place here, before the app starts.
     if ((await cache.match("/__pending")) && (await cache.match("/__ok"))) {
       say("Updating...");
       try {
@@ -426,11 +432,16 @@ ${external ? `    // A newer pack found by an earlier visit waits in the cache. 
         await cache.put("/__pending", new Response(got.bytes));
       } catch {}
     };
-` : ""}    if (!(await cache.match("/__ok"))) {
-${external ? `      const got = await download();
+`
+    : ""
+}    if (!(await cache.match("/__ok"))) {
+${
+  external
+    ? `      const got = await download();
       say("Unpacking...");
       await install(got.bytes);
-      await cache.put("/__etag", new Response(got.etag));` : `      say("Unpacking...");
+      await cache.put("/__etag", new Response(got.etag));`
+    : `      say("Unpacking...");
       const b64 = d.getElementById("p").textContent.trim();
       const packed = new Uint8Array(Math.ceil(b64.length * 3 / 4));
       let used = 0;
@@ -438,7 +449,8 @@ ${external ? `      const got = await download();
         const bin = atob(b64.slice(i, i + (1 << 20)));
         for (let j = 0; j < bin.length; j++) packed[used++] = bin.charCodeAt(j);
       }
-      await install(packed.subarray(0, used));`}
+      await install(packed.subarray(0, used));`
+}
       await cache.put("/__ok", new Response("1"));
       try { navigator.storage?.persist?.(); } catch {}
     }
@@ -549,7 +561,13 @@ export async function packDist({ distDir, smallEdition = false, describe = false
   const hosts = wispHosts();
   if (!existsSync(distDir)) fail(`${path.relative(ROOT, distDir)}/ does not exist`);
   const redirectsFile = path.join(distDir, "_redirects");
-  if (!existsSync(redirectsFile) || !readFileSync(redirectsFile, "utf8").split(/\r?\n/).some(line => line.startsWith(`${PLACEHOLDER}/ `) && line.endsWith(".html 200"))) fail("dist/ is not a --netlify build (no home redirect). Run without --no-build.");
+  if (
+    !existsSync(redirectsFile) ||
+    !readFileSync(redirectsFile, "utf8")
+      .split(/\r?\n/)
+      .some(line => line.startsWith(`${PLACEHOLDER}/ `) && line.endsWith(".html 200"))
+  )
+    fail("dist/ is not a --netlify build (no home redirect). Run without --no-build.");
 
   const baseDir = path.join(distDir, PLACEHOLDER.slice(1));
   const rootScripts = existsSync(baseDir) ? readdirSync(baseDir).filter(name => name.endsWith(".js") && statSync(path.join(baseDir, name)).isFile()) : [];

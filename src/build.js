@@ -30,7 +30,12 @@ const BASE = (() => {
   if (DYNAMIC_BASE) return BASE_PLACEHOLDER;
   const hit = process.argv.find(arg => arg.startsWith("--base="));
   if (!hit) return "";
-  const cleaned = hit.slice("--base=".length).split("/").filter(Boolean).map(segment => encodeURIComponent(decodeURIComponent(segment))).join("/");
+  const cleaned = hit
+    .slice("--base=".length)
+    .split("/")
+    .filter(Boolean)
+    .map(segment => encodeURIComponent(decodeURIComponent(segment)))
+    .join("/");
   return cleaned ? `/${cleaned}` : "";
 })();
 const NETLIFY_HEADERS = "/*\n  Service-Worker-Allowed: /\n";
@@ -1307,7 +1312,6 @@ function baseToRuntime(source) {
 
 const PROXY_CODE_PATTERN = /proxy|scramjet|wisp|ultraviolet|__uv|\buv\.|epoxy|libcurl|baremux|bare-?mux|unblock|cloak|interstellar|\bsj\b/i;
 
-
 function renameTopLevelDecls(source, reserved) {
   const masked = maskJsStrings(source);
   const inTemplate = name => new RegExp("\\$\\{[^}]*(?<![A-Za-z0-9_$])" + name.replace(/[$]/g, "[$]") + "(?![A-Za-z0-9_$])").test(source);
@@ -1444,9 +1448,7 @@ function minifyHtml(html) {
 }
 
 function shiftFontFamilies(css) {
-  return css
-    .replace(/@import\s+url\(\s*(["']?)https:\/\/fonts\.googleapis\.com\/[^)]*\1\s*\)\s*;?/gi, "")
-    .replace(/(["']?)(Inter|Poppins)\1(?=\s*(?:,|;))/gi, () => `"${ACTIVE_FONT_FAMILY}"`);
+  return css.replace(/@import\s+url\(\s*(["']?)https:\/\/fonts\.googleapis\.com\/[^)]*\1\s*\)\s*;?/gi, "").replace(/(["']?)(Inter|Poppins)\1(?=\s*(?:,|;))/gi, () => `"${ACTIVE_FONT_FAMILY}"`);
 }
 
 const SETTINGS_KEYWORDS = ["cloaking", "cloaked", "cloak"];
@@ -1661,7 +1663,10 @@ function assertNoPlainKeywords(html, htmlName) {
     .replace(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .toLowerCase();
-  const placeholders = [...html.matchAll(/\s(?:placeholder|aria-label)=(["'])(.*?)\1/gis)].map(match => match[2]).join(" ").toLowerCase();
+  const placeholders = [...html.matchAll(/\s(?:placeholder|aria-label)=(["'])(.*?)\1/gis)]
+    .map(match => match[2])
+    .join(" ")
+    .toLowerCase();
   const leaked = PLAIN_KEYWORDS.filter(word => visible.includes(word) || placeholders.includes(word));
   if (leaked.length) throw new CodecPatchError(`${htmlName}: visible text still contains ${leaked.join(", ")}. Text is not being font-shifted.`);
 }
@@ -1982,7 +1987,11 @@ async function verifyRuntimeMap(manifest) {
   const map = createRequire(import.meta.url)(path.join(RUNTIME_DIR, "vendor-map.cjs"));
   const failures = [];
   if (map.build !== manifest.build || !/^[0-9a-f]{8}$/.test(map.build)) failures.push(`build id ${JSON.stringify(map.build)} does not match manifest ${manifest.build}`);
-  for (const [scope, key] of [["uv", "uv"], ["scramjet", "eng"]]) if (!map.scopes?.[key]?.startsWith("/")) failures.push(`scope ${scope} is missing`);
+  for (const [scope, key] of [
+    ["uv", "uv"],
+    ["scramjet", "eng"],
+  ])
+    if (!map.scopes?.[key]?.startsWith("/")) failures.push(`scope ${scope} is missing`);
   if (map.netlify) {
     if (!Number.isInteger(map.wisp?.preferred) || !Number.isInteger(map.wisp?.fallback)) failures.push("netlify wisp counts are missing from the runtime map");
   } else if (!/^\/[a-z][0-9a-f]+\/$/.test(map.wisp ?? "") || map.wisp === "/wisp/") failures.push(`wisp path ${JSON.stringify(map.wisp)} is missing or not randomized`);
@@ -2768,26 +2777,26 @@ async function build() {
     const { filePath, basename, publicPath, fullPath } = entry;
     try {
       let output = renameTopLevelDecls(entry.output, appReserved);
-        if (DYNAMIC_BASE) {
-          if (basename === "launcher.js") output = patchOrFail(output, /return JSON\.parse\(new TextDecoder\(\)\.decode\(bytes\)\);/, 'return JSON.parse(new TextDecoder().decode(bytes).split("/__" + "IB__").join(self.__B));', "launcher.js catalogue base");
-          output = baseToRuntime(output);
-          await assertParses(output, { module: false });
-          if (output.includes("__IB__")) throw new CodecPatchError(`${basename}: the dynamic-base placeholder survived in application code`);
-        }
-        const terserOnly = TERSER_ONLY.has(basename);
-        if (OBFUSCATE) output = terserOnly ? await minifyVendor(output, { module: false }) : await runObfuscator(output, basename, appReserved);
+      if (DYNAMIC_BASE) {
+        if (basename === "launcher.js") output = patchOrFail(output, /return JSON\.parse\(new TextDecoder\(\)\.decode\(bytes\)\);/, 'return JSON.parse(new TextDecoder().decode(bytes).split("/__" + "IB__").join(self.__B));', "launcher.js catalogue base");
+        output = baseToRuntime(output);
+        await assertParses(output, { module: false });
+        if (output.includes("__IB__")) throw new CodecPatchError(`${basename}: the dynamic-base placeholder survived in application code`);
+      }
+      const terserOnly = TERSER_ONLY.has(basename);
+      if (OBFUSCATE) output = terserOnly ? await minifyVendor(output, { module: false }) : await runObfuscator(output, basename, appReserved);
 
-        await mkdir(path.dirname(fullPath), { recursive: true });
-        await writeFile(fullPath, output, "utf8");
-        await rm(filePath);
-        emitted.set(publicPath, fullPath);
+      await mkdir(path.dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, output, "utf8");
+      await rm(filePath);
+      emitted.set(publicPath, fullPath);
 
-        const tag = !OBFUSCATE ? "(renamed)" : terserOnly ? "(terser only)" : "(obfuscated)";
-        console.log(chalk.green(`  + ${basename} -> ${publicPath} ${tag}`));
+      const tag = !OBFUSCATE ? "(renamed)" : terserOnly ? "(terser only)" : "(obfuscated)";
+      console.log(chalk.green(`  + ${basename} -> ${publicPath} ${tag}`));
     } catch (err) {
-        if (err instanceof CodecPatchError) codecFailures.push(err.message);
-        console.error(chalk.red(`  x ${basename}: ${err.message}`));
-        failed++;
+      if (err instanceof CodecPatchError) codecFailures.push(err.message);
+      console.error(chalk.red(`  x ${basename}: ${err.message}`));
+      failed++;
     }
   }
 

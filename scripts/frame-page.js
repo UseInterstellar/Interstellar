@@ -87,9 +87,7 @@ else fromHash();
 export const cloakBody = ({ bundle, defaults, ext, name, payload, ...options }) => {
   const entryUrl = `${name}.${ext}?_=1`;
   const enter = text => text.split(bundle.entry).join(entryUrl);
-  const pages = bundle.pages
-    .map(page => `<script type="text/html" data-isv-page="${xml(page.rel)}" data-isv-title="${xml(page.title)}">${cdata(enter(page.html))}</script>`)
-    .join("\n");
+  const pages = bundle.pages.map(page => `<script type="text/html" data-isv-page="${xml(page.rel)}" data-isv-title="${xml(page.title)}">${cdata(enter(page.html))}</script>`).join("\n");
   return `<body xmlns="http://www.w3.org/1999/xhtml" style="margin:0;background:#fff">
 <iframe id="d" style="${FILL}"></iframe>
 <div id="c" style="${FILL};z-index:2147483647;background:#000;color:#ccc;font:14px sans-serif;display:none">

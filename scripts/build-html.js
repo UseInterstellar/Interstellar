@@ -11,7 +11,7 @@ if (flag !== -1 && (!cloak || cloak.startsWith("--"))) {
 }
 const ENDINGS = ["html", "htm", "shtml", "shtm"];
 const extFlag = args.findIndex(arg => arg === "--ext" || arg.startsWith("--ext="));
-const ext = (extFlag === -1 ? "html" : args[extFlag].includes("=") ? args[extFlag].split("=")[1] : args[extFlag + 1] ?? "").replace(/^\./, "").toLowerCase();
+const ext = (extFlag === -1 ? "html" : args[extFlag].includes("=") ? args[extFlag].split("=")[1] : (args[extFlag + 1] ?? "")).replace(/^\./, "").toLowerCase();
 if (!ENDINGS.includes(ext)) {
   console.error(`build-html: --ext must be one of ${ENDINGS.join(", ")}. For .xml, .xhtml or .xht use pnpm build:xml.`);
   process.exit(1);

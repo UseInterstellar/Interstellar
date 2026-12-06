@@ -7,7 +7,7 @@
   const CONFIG = {
     socialBars: ["https://czernik.org/14/1cc38a6899fdf8ba4dfe779bcc54627b", "https://bauval.org/14/4d2f92b8c68718dd3efb74b9f9b5fa4e"],
     popunders: ["https://abscloud.org/1/8717b825d69c8461460199fb3c6249e4", "https://capitalhospitals.org/1/548d25a3d0428027eb19da7447bb6c85"],
-    blockedDomains: ["gointerstellar.app"], 
+    blockedDomains: ["gointerstellar.app"],
 
     limits: { singleTab: 4, multiTab: 8 },
 
@@ -20,20 +20,20 @@
     },
 
     session: {
-      expireAfter: 30 * MINUTE, 
-      tabStaleAfter: 150000, 
+      expireAfter: 30 * MINUTE,
+      tabStaleAfter: 150000,
     },
 
     timing: {
       tick: 1000,
-      loadTimeout: 10000, 
-      claimTtl: 30000, 
-      pendingStale: 30 * MINUTE, 
-      confirmGrace: 2500, 
-      retryAfter: 2 * MINUTE, 
+      loadTimeout: 10000,
+      claimTtl: 30000,
+      pendingStale: 30 * MINUTE,
+      confirmGrace: 2500,
+      retryAfter: 2 * MINUTE,
       maxFailedRounds: 3,
       barSettle: 4000,
-      clickWindow: 1500, 
+      clickWindow: 1500,
     },
 
     guards: {
@@ -42,8 +42,8 @@
     },
   };
 
-  const SESSION_KEY = "adSession"; 
-  const TAB_KEY = "adTab"; 
+  const SESSION_KEY = "adSession";
+  const TAB_KEY = "adTab";
   const LOCK_NAME = "adSession";
 
   function shouldRun() {
@@ -56,10 +56,10 @@
     return true;
   }
   if (!shouldRun()) return;
-  window.adsActive = true; 
+  window.adsActive = true;
 
   const randomId = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
-  const docId = randomId(); 
+  const docId = randomId();
   const tabId = (() => {
     try {
       let id = sessionStorage.getItem(TAB_KEY);
@@ -191,7 +191,7 @@
       const nodes = record.type === "attributes" ? [record.target] : record.addedNodes;
       for (const node of nodes) {
         if (node.nodeType !== 1) continue;
-        const frames = node.tagName === "IFRAME" ? [node] : node.querySelectorAll?.("iframe") ?? [];
+        const frames = node.tagName === "IFRAME" ? [node] : (node.querySelectorAll?.("iframe") ?? []);
         for (const frame of frames) {
           if (adFrames.has(frame)) {
             if (record.type === "attributes") checkedFrames.delete(frame);
@@ -320,7 +320,7 @@
     const firstRects = first.map(visibleRect).filter(Boolean);
     if (!firstRects.length) return;
     for (const node of second) {
-      if (treated.has(node)) continue; 
+      if (treated.has(node)) continue;
       const rect = visibleRect(node);
       if (!rect || !firstRects.some(other => overlaps(rect, other))) continue;
       const style = getComputedStyle(node);
@@ -351,9 +351,9 @@
       const result = await loadBar(url);
       if (result.ok && result.nodes.length) loaded.push(result.nodes);
     }
-    if (loaded.length < 2) return; 
+    if (loaded.length < 2) return;
     const layout = () => {
-      for (const nodes of loaded) for (const node of nodes) fitOversized(node); 
+      for (const nodes of loaded) for (const node of nodes) fitOversized(node);
     };
     layout();
     let pending = 0;
@@ -368,21 +368,21 @@
   const newSession = now => ({
     id: randomId(),
     lastSeen: now,
-    tabs: {}, 
+    tabs: {},
     peakTabs: 1,
     blocked: { opens: 0, titles: 0, overlays: 0, shrunk: 0, frames: 0 },
     frameLog: [],
-    clock: 0, 
+    clock: 0,
     clockAt: 0,
     last: 0,
-    consumed: 0, 
-    displayed: 0, 
-    unconfirmed: 0, 
+    consumed: 0,
+    displayed: 0,
+    unconfirmed: 0,
     loads: 0,
     bad: [],
     failedRounds: 0,
     retryAt: 0,
-    pending: null, 
+    pending: null,
   });
 
   let memorySession = null;
@@ -415,7 +415,7 @@
 
   let lastPageClick = 0;
   let lastClickOnAd = false;
-  let adAllowance = 0; 
+  let adAllowance = 0;
   const clickIsOnAd = event => (event.composedPath ? event.composedPath() : []).some(node => watchedAdNodes.has(node) || adFrames.has(node));
 
   function notePageClick(event) {
@@ -427,7 +427,7 @@
   }
   addEventListener("pointerdown", notePageClick, { capture: true, passive: true });
 
-  let armedHere = false; 
+  let armedHere = false;
   let graceTimer = 0;
   const nativeOpen = window.open;
 
@@ -445,8 +445,7 @@
     });
   }
 
-
-  let allowance = 0; 
+  let allowance = 0;
   let inAllowedClick = false;
   function claimOpen() {
     if (Date.now() - lastPageClick >= CONFIG.timing.clickWindow) return null;
@@ -579,7 +578,7 @@
         session.clock += delta;
 
         if (session.pending || session.consumed >= limitFor(session) || session.clock < session.retryAt || !due(session)) return false;
-        session.pending = { tab: tabId, doc: docId, at: now, armed: false }; 
+        session.pending = { tab: tabId, doc: docId, at: now, armed: false };
         return true;
       });
       if (arm) await armPopunder();

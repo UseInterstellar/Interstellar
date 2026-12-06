@@ -62,7 +62,8 @@ async function main() {
   const current = fingerprint();
   const servers = SETTINGS.map(name => (process.env[name] ?? "").split(",").filter(entry => entry.trim()).length);
   const wisp = process.env.WISP_URL?.trim() ? "1 (WISP_URL)" : `${servers[1]} preferred + ${servers[2]} fallback`;
-  let built = null, builtAt = null;
+  let built = null,
+    builtAt = null;
   try {
     ({ fingerprint: built, builtAt } = JSON.parse(readFileSync(STATE, "utf8")));
   } catch {}
