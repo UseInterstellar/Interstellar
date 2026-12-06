@@ -227,8 +227,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   customCloakName.value = store.get("CustomName") || "";
   customCloakIcon.value = store.get("CustomIcon") || "";
-  customCloakName.addEventListener("change", applyCustomCloak);
-  customCloakIcon.addEventListener("change", applyCustomCloak);
+  customCloakName.addEventListener("change", applyCustomPreset);
+  customCloakIcon.addEventListener("change", applyCustomPreset);
   syncCustomCloakRow();
 
   if (store.get("ab") === "true") {
@@ -718,7 +718,7 @@ function handleDropdownChange(selectElement) {
   if (selectedValue === "custom") {
     store.set("selectedOption", "custom");
     customRow.style.display = "";
-    applyCustomCloak();
+    applyCustomPreset();
     return;
   }
 
@@ -739,7 +739,7 @@ function handleDropdownChange(selectElement) {
   if (window !== top && !isOwnShell()) redirectToMainDomain();
 }
 
-function safeCloakIcon(raw) {
+function safePresetIcon(raw) {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === "data:") return /^data:image\/(?!svg)/i.test(raw) ? parsed.href : null;
@@ -749,7 +749,7 @@ function safeCloakIcon(raw) {
   }
 }
 
-function applyCustomCloak() {
+function applyCustomPreset() {
   const nameVal = document.getElementById("custom-cloak-name").value.trim();
   const iconVal = document.getElementById("custom-cloak-icon").value.trim();
 
@@ -760,7 +760,7 @@ function applyCustomCloak() {
     store.remove("CustomName");
   }
 
-  const safeIcon = iconVal ? safeCloakIcon(iconVal) : null;
+  const safeIcon = iconVal ? safePresetIcon(iconVal) : null;
   if (safeIcon) {
     store.set("CustomIcon", iconVal);
     document.getElementById("tab-favicon").setAttribute("href", safeIcon);
@@ -1098,7 +1098,7 @@ async function clearCacheStorage() {
   };
 }
 
-async function resetProxyData() {
+async function resetEngineData() {
   const steps = [
     ["Service workers", unregisterServiceWorkers],
     ["IndexedDB", clearIndexedDb],
@@ -1166,7 +1166,7 @@ function initStorageTools() {
   const idbStatus = document.getElementById("storage-idb-status");
   const cacheStatus = document.getElementById("storage-cache-status");
 
-  resetButton.addEventListener("click", () => runStorageTask(resetStatus, allButtons, resetProxyData));
+  resetButton.addEventListener("click", () => runStorageTask(resetStatus, allButtons, resetEngineData));
   swButton.addEventListener("click", () => runStorageTask(swStatus, allButtons, unregisterServiceWorkers));
   idbButton.addEventListener("click", () => runStorageTask(idbStatus, allButtons, clearIndexedDb));
   cacheButton.addEventListener("click", () => runStorageTask(cacheStatus, allButtons, clearCacheStorage));

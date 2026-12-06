@@ -391,7 +391,7 @@ window.addEventListener("load", () => {
 
   window.addEventListener("message", event => {
     const data = event.data;
-    if (event.origin !== location.origin || !data || data.type !== "interstellar:tabs-navigate") return;
+    if (event.origin !== location.origin || !data || data.type !== "tabs:navigate") return;
     const frame = Array.from(document.querySelectorAll("#frame-container iframe")).find(f => f.contentWindow === event.source);
     if (!frame || !addressBar.stripZeroWidth(String(data.value ?? "")).trim()) return;
     navigateFrame(frame, toTargetUrl(data.value));

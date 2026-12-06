@@ -348,7 +348,7 @@ function isValidUrl(val = "") {
             const kind = message.includes("WispCloseReason(ServerStreamBlockedAddress") ? "blocked"
               : message.includes("WispCloseReason(ServerStreamUnreachable") ? "not-found" : null;
             if (!kind) throw error;
-            return { status: 451, statusText: "Unavailable For Legal Reasons", headers: { "x-interstellar-block": kind }, body: null };
+            return { status: 451, statusText: "Unavailable For Legal Reasons", headers: { "x-block-kind": kind }, body: null };
           }
         }
       }
@@ -450,7 +450,7 @@ function isValidUrl(val = "") {
     };
   }
 
-  const PROXY_DB_NAME = /^(\$scramjet|_[0-9a-f]{10})$/;
+  const PROXY_DB_NAME = new RegExp("^(" + "\\x24scramjet" + "|_[0-9a-f]{10})$");
   const REPAIR_FLAG = "dbRepair";
   const REPAIR_TRIED = "dbRepairAt";
 
@@ -521,6 +521,6 @@ function owningTabsWindow() {
 function askOwningTabs(value) {
   const tabs = owningTabsWindow();
   if (!tabs) return false;
-  tabs.postMessage({ type: "interstellar:tabs-navigate", value }, location.origin);
+  tabs.postMessage({ type: "tabs:navigate", value }, location.origin);
   return true;
 }

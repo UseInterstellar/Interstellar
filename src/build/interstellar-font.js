@@ -272,7 +272,7 @@ export function createShiftedInterFont(source) {
   };
 }
 
-export function createTextFontRuntime(encode, decode) {
+export function createTextFontRuntime(encode, decode, names) {
   const encoder = Object.fromEntries(encode);
   const decoder = Object.fromEntries(decode);
   return `(()=>{
@@ -307,47 +307,155 @@ export function createTextFontRuntime(encode, decode) {
       for(const c of n.childNodes||[])mark(c);
       if(n.nodeType===1)marked.add(n);
     };
-    const walk=n=>{
+    const walk=(n,encodeText=true)=>{
       if(!n)return;
       if(n.nodeType===3){
-        if(!skip(n.parentElement)&&!marked.has(n)){dp.set.call(n,enc(dp.get.call(n)));marked.add(n)}
+        if(!skip(n.parentElement)&&!marked.has(n)){if(encodeText)dp.set.call(n,enc(dp.get.call(n)));marked.add(n)}
         return;
       }
       if(n.nodeType===1&&skip(n))return;
-      for(const c of n.childNodes||[])walk(c);
+      for(const c of n.childNodes||[])walk(c,encodeText);
       if(n.nodeType===1)marked.add(n);
     };
     Object.defineProperty(CharacterData.prototype,"data",{
       configurable:true,enumerable:dp.enumerable,
       get(){const value=dp.get.call(this);return marked.has(this)?dec(value):value},
-      set(v){const parent=this.parentElement;const map=ready&&this.nodeType===3&&parent&&!skip(parent);dp.set.call(this,map?enc(v):v);if(map)marked.add(this)}
+      set(v){const parent=this.parentElement;const map=this.nodeType===3&&parent&&!skip(parent);dp.set.call(this,map?enc(v):v);if(map)marked.add(this)}
     });
     Object.defineProperty(Node.prototype,"textContent",{
       configurable:true,enumerable:np.enumerable,
       get(){return readText(this)},
-      set(v){const map=ready&&!skip(this);np.set.call(this,map?enc(v):v);if(map)mark(this)}
+      set(v){const map=!skip(this);np.set.call(this,map?enc(v):v);if(map)mark(this)}
     });
     if(vp)Object.defineProperty(Node.prototype,"nodeValue",{
       configurable:true,enumerable:vp.enumerable,
       get(){const value=vp.get.call(this);return this.nodeType===3&&marked.has(this)?dec(value):value},
-      set(v){const parent=this.parentElement;const map=ready&&this.nodeType===3&&parent&&!skip(parent);vp.set.call(this,map?enc(v):v);if(map)marked.add(this)}
+      set(v){const parent=this.parentElement;const map=this.nodeType===3&&parent&&!skip(parent);vp.set.call(this,map?enc(v):v);if(map)marked.add(this)}
     });
     if(ip)Object.defineProperty(HTMLElement.prototype,"innerText",{
       configurable:true,enumerable:ip.enumerable,
       get(){const value=ip.get.call(this);return fullyMarked(this)?dec(value):readText(this)},
-      set(v){const map=ready&&!skip(this);ip.set.call(this,map?enc(v):v);if(map)mark(this)}
+      set(v){const map=!skip(this);ip.set.call(this,map?enc(v):v);if(map)mark(this)}
     });
+    const ih=Object.getOwnPropertyDescriptor(Element.prototype,"innerHTML");
+    const oh=Object.getOwnPropertyDescriptor(Element.prototype,"outerHTML");
+    const rawGet=Element.prototype.getAttribute,rawSet=Element.prototype.setAttribute;
+    const rawHas=Element.prototype.hasAttribute,rawRemove=Element.prototype.removeAttribute;
+    const TITLE_ATTR="__TITLE_ATTR__";
+    const shiftAttrs=["placeholder","aria-label"];
+    const isShiftAttr=name=>shiftAttrs.includes(String(name).toLowerCase());
+    const isTitle=name=>String(name).toLowerCase()==="title";
+    const moveTitle=(el,value)=>{rawRemove.call(el,"title");rawSet.call(el,TITLE_ATTR,value)};
+    const shiftNew=nodes=>{
+      for(const c of nodes){
+        walk(c,true);
+        if(c.nodeType===1)for(const el of [c,...c.querySelectorAll("*")]){
+          for(const a of shiftAttrs){const v=rawGet.call(el,a);if(v!==null&&!skip(el))rawSet.call(el,a,enc(v))}
+          const t=rawGet.call(el,"title");if(t!==null)moveTitle(el,enc(t));
+        }
+      }
+    };
+    const decodeTree=(src,dst)=>{
+      if(src.nodeType===1){
+        for(const a of shiftAttrs){const v=rawGet.call(src,a);if(v!==null)rawSet.call(dst,a,dec(v))}
+        const t=rawGet.call(src,TITLE_ATTR);if(t!==null){rawRemove.call(dst,TITLE_ATTR);rawSet.call(dst,"title",dec(t))}
+      }
+      for(let i=0;i<src.childNodes.length;i++){
+        const s=src.childNodes[i],t=dst.childNodes[i];
+        if(s.nodeType===3){if(marked.has(s))dp.set.call(t,dec(dp.get.call(s)))}
+        else if(s.nodeType===1)decodeTree(s,t);
+      }
+    };
+    if(ih)Object.defineProperty(Element.prototype,"innerHTML",{
+      configurable:true,enumerable:ih.enumerable,
+      get(){const copy=this.cloneNode(true);decodeTree(this,copy);return ih.get.call(copy)},
+      set(v){ih.set.call(this,v);if(!skip(this))shiftNew([...this.childNodes])}
+    });
+    if(oh)Object.defineProperty(Element.prototype,"outerHTML",{
+      configurable:true,enumerable:oh.enumerable,
+      get(){const copy=this.cloneNode(true);decodeTree(this,copy);return oh.get.call(copy)},
+      set(v){const box=document.createElement("div");ih.set.call(box,v);const nodes=[...box.childNodes];if(!skip(this.parentElement||this))shiftNew(nodes);this.replaceWith(...nodes)}
+    });
+    Element.prototype.insertAdjacentHTML=function(position,html){
+      const where=String(position).toLowerCase();
+      if(!["beforebegin","afterbegin","beforeend","afterend"].includes(where))throw new SyntaxError("'"+position+"' is not a valid value for insertAdjacentHTML position");
+      const box=document.createElement("div");
+      ih.set.call(box,html);
+      const nodes=[...box.childNodes];
+      if(!skip(this))shiftNew(nodes);
+      if(where==="beforebegin")this.before(...nodes);
+      else if(where==="afterbegin")this.prepend(...nodes);
+      else if(where==="beforeend")this.append(...nodes);
+      else this.after(...nodes);
+    };
+    Element.prototype.setAttribute=function(name,value){
+      if(isTitle(name)){if(!skip(this))rawSet.call(this,TITLE_ATTR,enc(String(value)));else rawSet.call(this,"title",value);return}
+      if(isShiftAttr(name)&&!skip(this))return rawSet.call(this,name,enc(String(value)));
+      return rawSet.call(this,name,value);
+    };
+    Element.prototype.getAttribute=function(name){
+      if(isTitle(name)){const t=rawGet.call(this,TITLE_ATTR);return t!==null?dec(t):rawGet.call(this,"title")}
+      const v=rawGet.call(this,name);
+      return v!==null&&isShiftAttr(name)?dec(v):v;
+    };
+    Element.prototype.hasAttribute=function(name){
+      if(isTitle(name))return rawHas.call(this,TITLE_ATTR)||rawHas.call(this,"title");
+      return rawHas.call(this,name);
+    };
+    Element.prototype.removeAttribute=function(name){
+      if(isTitle(name)){rawRemove.call(this,TITLE_ATTR);return rawRemove.call(this,"title")}
+      return rawRemove.call(this,name);
+    };
+    const shiftedProp=(proto,prop,attr)=>{
+      const d=Object.getOwnPropertyDescriptor(proto,prop);
+      if(!d)return;
+      Object.defineProperty(proto,prop,{configurable:true,enumerable:d.enumerable,
+        get(){return dec(rawGet.call(this,attr)||"")},
+        set(v){rawSet.call(this,attr,enc(String(v)))}
+      });
+    };
+    shiftedProp(HTMLInputElement.prototype,"placeholder","placeholder");
+    shiftedProp(HTMLTextAreaElement.prototype,"placeholder","placeholder");
+    shiftedProp(Element.prototype,"ariaLabel","aria-label");
+    Object.defineProperty(HTMLElement.prototype,"title",{configurable:true,enumerable:true,
+      get(){return rawGet.call(this,TITLE_ATTR)!==null?dec(rawGet.call(this,TITLE_ATTR)):(rawGet.call(this,"title")||"")},
+      set(v){if(skip(this)){rawSet.call(this,"title",String(v));return}rawRemove.call(this,"title");rawSet.call(this,TITLE_ATTR,enc(String(v)))}
+    });
+    // Titles are drawn here instead of by the browser, whose tooltips use a system font and would show the encoded text.
+    let tip=null;
+    const hideTip=()=>{if(tip){tip.remove();tip=null}};
+    const titled=target=>target&&target.closest?target.closest("["+TITLE_ATTR+"]"):null;
+    const showTip=el=>{
+      const text=dec(rawGet.call(el,TITLE_ATTR)||"");
+      if(!text||!document.body)return;
+      hideTip();
+      tip=document.createElement("div");
+      tip.style.cssText="position:fixed;z-index:2147483647;pointer-events:none;background:#111;color:#fff;padding:4px 8px;border-radius:4px;font-size:13px;max-width:320px";
+      tip.textContent=text;
+      document.body.appendChild(tip);
+      const r=el.getBoundingClientRect();
+      tip.style.left=Math.max(4,Math.min(r.left,innerWidth-tip.offsetWidth-4))+"px";
+      tip.style.top=(r.bottom+6)+"px";
+    };
+    document.addEventListener("pointerover",e=>{const el=titled(e.target);if(el&&el!==tip)showTip(el)},true);
+    document.addEventListener("pointerout",e=>{const el=titled(e.target);if(el&&!el.contains(e.relatedTarget))hideTip()},true);
+    document.addEventListener("focusin",e=>{const el=titled(e.target);if(el)showTip(el)},true);
+    document.addEventListener("focusout",hideTip,true);
     const mo=new MutationObserver(ms=>{if(ready)for(const m of ms)for(const n of m.addedNodes)walk(n)});
     mo.observe(document,{subtree:true,childList:true});
-    const fontReady=document.fonts?.load?document.fonts.load("16px InterstellarShift"):Promise.resolve();
+    const fontReady=document.fonts?.load?document.fonts.load("16px __FONT_FAMILY__"):Promise.resolve();
     const activate=()=>{
       if(!document.body)return;
-      walk(document.body);
+      walk(document.body,false);
       ready=true;
-      document.body.setAttribute("data-interstellar-font-shifted","");
+      document.body.setAttribute("__FONT_ATTR__","");
     };
-    const activateWhenReady=()=>fontReady.then(activate,()=>{});
+    const activateWhenReady=()=>fontReady.then(activate,activate);
     if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",activateWhenReady,{once:true});
     else activateWhenReady();
-  })();`;
+  })();`
+    .replaceAll("__FONT_FAMILY__", names.family)
+    .replaceAll("__FONT_ATTR__", names.attr)
+    .replaceAll("__TITLE_ATTR__", names.title)
+;
 }

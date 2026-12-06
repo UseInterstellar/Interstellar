@@ -36,6 +36,10 @@ const BASE = (() => {
 const NETLIFY_HEADERS = "/*\n  Service-Worker-Allowed: /\n";
 let ACTIVE_TEXT_FONT_RUNTIME = "";
 let ACTIVE_TEXT_FONT_URL = "";
+let ACTIVE_FONT_FAMILY = "";
+let ACTIVE_FONT_ATTR = "";
+let ACTIVE_TITLE_ATTR = "";
+let ACTIVE_FONT_ENCODE = new Map();
 
 function readWispUrl(raw, variable) {
   const text = String(raw ?? "").trim();
@@ -1301,27 +1305,61 @@ function baseToRuntime(source) {
   return scan(0, false).out;
 }
 
-async function runObfuscator(source, scopeKey) {
+const PROXY_CODE_PATTERN = /proxy|scramjet|wisp|ultraviolet|__uv|\buv\.|epoxy|libcurl|baremux|bare-?mux|unblock|cloak|interstellar|\bsj\b/i;
+
+
+function renameTopLevelDecls(source, reserved) {
+  const masked = maskJsStrings(source);
+  const inTemplate = name => new RegExp("\\$\\{[^}]*(?<![A-Za-z0-9_$])" + name.replace(/[$]/g, "[$]") + "(?![A-Za-z0-9_$])").test(source);
+  const names = [...new Set([...masked.matchAll(APP_DECLARATION)].map(match => match[1]))].filter(name => !reserved.includes(name) && !inTemplate(name));
+  if (!names.length) return source;
+  const fresh = new Map(names.map(name => [name, `_${randomBytes(5).toString("hex")}`]));
+  const pattern = new RegExp(`(?<![A-Za-z0-9_$])(?<!(?<!\\.\\.)\\.)(${names.map(name => name.replace(/[$]/g, "[$]")).join("|")})(?![A-Za-z0-9_$])`, "g");
+  let out = "";
+  let last = 0;
+  for (const match of masked.matchAll(pattern)) {
+    out += source.slice(last, match.index) + fresh.get(match[1]);
+    last = match.index + match[1].length;
+  }
+  return out + source.slice(last);
+}
+
+// Top-level names are mangled too (every function gets a new name). Anything another script or
+// an inline HTML handler uses by name is in reserved and keeps it.
+const APP_DECLARATION = /^(?:export\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm;
+
+function appReservedNames(entries, extra, htmlSources) {
+  const reserved = new Set(extra);
+  for (const entry of entries) {
+    for (const [, name] of entry.output.matchAll(APP_DECLARATION)) {
+      const re = new RegExp("(?<![A-Za-z0-9_$])" + name.replace(/[$]/g, "[$]") + "(?![A-Za-z0-9_$])");
+      const used = entries.some(other => other !== entry && re.test(other.output)) || htmlSources.some(html => re.test(html));
+      if (used) reserved.add(name);
+    }
+  }
+  return [...reserved];
+}
+
+async function runObfuscator(source, scopeKey, reserved = []) {
   const minified = await minify(source, {
     compress: { drop_console: false, passes: 2 },
     mangle: true,
     format: { comments: false },
   });
   if (!minified.code) throw new Error("Terser returned empty output");
+  if (!PROXY_CODE_PATTERN.test(minified.code)) return minified.code;
 
   const obfuscated = JavaScriptObfuscator.obfuscate(minified.code, {
     identifiersPrefix: identifiersPrefixFor(scopeKey),
     compact: true,
-    controlFlowFlattening: true,
-    controlFlowFlatteningThreshold: 0.5,
+    controlFlowFlattening: false,
     deadCodeInjection: false,
     debugProtection: false,
     disableConsoleOutput: false,
     identifierNamesGenerator: "mangled-shuffled",
     renameGlobals: false,
     selfDefending: false,
-    splitStrings: true,
-    splitStringsChunkLength: 5,
+    splitStrings: false,
     stringArray: true,
     stringArrayEncoding: ["base64"],
     stringArrayThreshold: 1,
@@ -1405,17 +1443,10 @@ function minifyHtml(html) {
   return output;
 }
 
-function encodeHtmlText(text) {
-  return text.replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);|./gis, match => {
-    if (match.startsWith("&") && match.endsWith(";")) return match;
-    return `&#${match.codePointAt(0)};`;
-  });
-}
-
 function shiftFontFamilies(css) {
   return css
     .replace(/@import\s+url\(\s*(["']?)https:\/\/fonts\.googleapis\.com\/[^)]*\1\s*\)\s*;?/gi, "")
-    .replace(/(["']?)(Inter|Poppins)\1(?=\s*(?:,|;))/gi, '"InterstellarShift"');
+    .replace(/(["']?)(Inter|Poppins)\1(?=\s*(?:,|;))/gi, () => `"${ACTIVE_FONT_FAMILY}"`);
 }
 
 const SETTINGS_KEYWORDS = ["cloaking", "cloaked", "cloak"];
@@ -1476,10 +1507,17 @@ function swapCloakLabels(html) {
   return html.slice(0, start) + block + html.slice(end);
 }
 
+function shiftText(text) {
+  return text
+    .split(/(&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/i)
+    .map((part, index) => (index % 2 ? part : [...part].map(ch => ACTIVE_FONT_ENCODE.get(ch) ?? ch).join("")))
+    .join("");
+}
+
 function obfuscateTextNodes(html) {
   return html.replace(/>([^<>]+)</g, (_match, text) => {
     if (!text.trim()) return `>${text}<`;
-    return `>${encodeHtmlText(text)}<`;
+    return `>${shiftText(text)}<`;
   });
 }
 
@@ -1564,8 +1602,12 @@ function obfuscateAttributeValues(html) {
     const encodedAttrs = attrs.replace(attrPattern, (_match, attrName, quote, value) => {
       if (!value) return ` ${attrName}=${quote}${value}${quote}`;
       if (DYNAMIC_BASE && value.includes(BASE_PLACEHOLDER)) return ` ${attrName}=${quote}${value}${quote}`;
-      const shown = attrName.toLowerCase() === "placeholder" ? obfuscatePlaceholder(value) : value;
-      return ` ${attrName}=${quote}${encodeHtmlText(shown)}${quote}`;
+      // Shifted attributes: placeholder (with its look-alike letters), aria-label, and title. A title is
+      // renamed to a per-build attribute, so the browser's native tooltip never sees the encoded text.
+      const lower = attrName.toLowerCase();
+      if (lower === "title") return ` ${ACTIVE_TITLE_ATTR}=${quote}${shiftText(value)}${quote}`;
+      const shown = lower === "placeholder" ? shiftText(obfuscatePlaceholder(value)) : lower === "aria-label" ? shiftText(value) : value;
+      return ` ${attrName}=${quote}${shown}${quote}`;
     });
 
     return `<${name}${encodedAttrs}>`;
@@ -1590,12 +1632,38 @@ function obfuscateHtmlMarkup(html) {
   return output;
 }
 
+function vendorMapForDist(manifest) {
+  const { scramjet, uv } = manifest.scopes;
+  return { ...manifest, scopes: { uv, eng: scramjet } };
+}
+
 async function obfuscateHtml(html, htmlName) {
   html = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_match, open, css, close) => `${open}${shiftFontFamilies(css)}${close}`);
   html = html.replace(/\sstyle=(["'])(.*?)\1/gi, (_match, quote, css) => ` style=${quote}${shiftFontFamilies(css)}${quote}`);
-  const fontRuntime = `<link rel="preload" href="${ACTIVE_TEXT_FONT_URL}" as="font" type="font/ttf" crossorigin><style>@font-face{font-family:"InterstellarShift";src:url("${ACTIVE_TEXT_FONT_URL}") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}body,body *:not(i):not(svg):not(input):not(textarea):not(pre):not(code):not([class*="fa-"]){font-family:system-ui,sans-serif!important}body[data-interstellar-font-shifted],body[data-interstellar-font-shifted] *:not(i):not(svg):not(input):not(textarea):not(pre):not(code):not([class*="fa-"]){font-family:"InterstellarShift",sans-serif!important}input,textarea{font-family:system-ui,sans-serif!important}pre,code{font-family:monospace!important}</style><script>${ACTIVE_TEXT_FONT_RUNTIME}</script>`;
+  const fontRuntime = `<link rel="preload" href="${ACTIVE_TEXT_FONT_URL}" as="font" type="font/ttf" crossorigin><style>@font-face{font-family:"${ACTIVE_FONT_FAMILY}";src:url("${ACTIVE_TEXT_FONT_URL}") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}body:not([${ACTIVE_FONT_ATTR}]){visibility:hidden}body,body *:not(i):not(svg):not(input):not(textarea):not(pre):not(code):not([class*="fa-"]){font-family:system-ui,sans-serif!important}body[${ACTIVE_FONT_ATTR}],body[${ACTIVE_FONT_ATTR}] *:not(i):not(svg):not(input):not(textarea):not(pre):not(code):not([class*="fa-"]){font-family:"${ACTIVE_FONT_FAMILY}",sans-serif!important}input,textarea{font-family:system-ui,sans-serif!important}input::placeholder,textarea::placeholder{font-family:"${ACTIVE_FONT_FAMILY}",sans-serif!important}pre,code{font-family:monospace!important}</style><script>${ACTIVE_TEXT_FONT_RUNTIME}</script>`;
   html = html.replace(/<head\b[^>]*>/i, head => `${head}${fontRuntime}`);
-  return obfuscateHtmlMarkup(minifyHtml(await obfuscateInlineScripts(html, htmlName)));
+  const output = obfuscateHtmlMarkup(minifyHtml(await obfuscateInlineScripts(html, htmlName)));
+  assertNoPlainKeywords(output, htmlName);
+  return output;
+}
+
+function containsWordAsString(buffer, word) {
+  const runs = buffer.toString("latin1").match(new RegExp(`[\\x20-\\x7e]{${word.length},}`, "g")) ?? [];
+  return runs.some(run => run.toLowerCase().includes(word));
+}
+
+// Words that must not appear as literal visible text in a built page. Checked on the output, so a
+// text node that skipped the font shift fails the build.
+const PLAIN_KEYWORDS = ["scramjet", "ultraviolet", "wisp", "epoxy", "libcurl", "baremux", "proxy", "interstellar"];
+
+function assertNoPlainKeywords(html, htmlName) {
+  const visible = html
+    .replace(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .toLowerCase();
+  const placeholders = [...html.matchAll(/\s(?:placeholder|aria-label)=(["'])(.*?)\1/gis)].map(match => match[2]).join(" ").toLowerCase();
+  const leaked = PLAIN_KEYWORDS.filter(word => visible.includes(word) || placeholders.includes(word));
+  if (leaked.length) throw new CodecPatchError(`${htmlName}: visible text still contains ${leaked.join(", ")}. Text is not being font-shifted.`);
 }
 
 async function collectFiles(dir, predicate) {
@@ -1914,7 +1982,7 @@ async function verifyRuntimeMap(manifest) {
   const map = createRequire(import.meta.url)(path.join(RUNTIME_DIR, "vendor-map.cjs"));
   const failures = [];
   if (map.build !== manifest.build || !/^[0-9a-f]{8}$/.test(map.build)) failures.push(`build id ${JSON.stringify(map.build)} does not match manifest ${manifest.build}`);
-  for (const scope of ["uv", "scramjet"]) if (!map.scopes?.[scope]?.startsWith("/")) failures.push(`scope ${scope} is missing`);
+  for (const [scope, key] of [["uv", "uv"], ["scramjet", "eng"]]) if (!map.scopes?.[key]?.startsWith("/")) failures.push(`scope ${scope} is missing`);
   if (map.netlify) {
     if (!Number.isInteger(map.wisp?.preferred) || !Number.isInteger(map.wisp?.fallback)) failures.push("netlify wisp counts are missing from the runtime map");
   } else if (!/^\/[a-z][0-9a-f]+\/$/.test(map.wisp ?? "") || map.wisp === "/wisp/") failures.push(`wisp path ${JSON.stringify(map.wisp)} is missing or not randomized`);
@@ -2010,6 +2078,17 @@ async function verifyBuild({ manifest, specs, emitted, references, distJsFiles, 
       checkedReferences++;
       if (!emittedPaths.has(literal)) failures.push(`${file} references ${literal}, which is not an emitted manifest path`);
     }
+  }
+
+  for (const htmlFile of await collectFiles(DIST_DIR, name => name.endsWith(".html"))) {
+    try {
+      assertNoPlainKeywords(await readFile(htmlFile, "utf8"), path.relative(DIST_DIR, htmlFile));
+    } catch (err) {
+      failures.push(err.message);
+    }
+  }
+  for (const file of await collectFiles(DIST_DIR, () => true)) {
+    if (containsWordAsString(await readFile(file), "scramjet")) failures.push(`${path.relative(DIST_DIR, file)} contains the word "scramjet"`);
   }
 
   if (failures.length) {
@@ -2349,7 +2428,11 @@ async function build() {
   const fontSource = path.join(DIST_DIR, "assets", "fonts", "InterVariable.ttf");
   const generatedFontSource = path.join(DIST_DIR, "assets", "fonts", "interstellar-shift.ttf");
   const shiftedInter = createShiftedInterFont(await readFile(fontSource));
-  ACTIVE_TEXT_FONT_RUNTIME = createTextFontRuntime(shiftedInter.encode, shiftedInter.decode);
+  ACTIVE_FONT_FAMILY = randomWord();
+  ACTIVE_FONT_ATTR = `data-${randomWord()}`;
+  ACTIVE_TITLE_ATTR = `data-${randomWord()}`;
+  ACTIVE_FONT_ENCODE = shiftedInter.encode;
+  ACTIVE_TEXT_FONT_RUNTIME = createTextFontRuntime(shiftedInter.encode, shiftedInter.decode, { family: ACTIVE_FONT_FAMILY, attr: ACTIVE_FONT_ATTR, title: ACTIVE_TITLE_ATTR });
   await writeFile(generatedFontSource, shiftedInter.font);
   await rm(fontSource);
 
@@ -2629,6 +2712,7 @@ async function build() {
   const codecFailures = [];
   const swLocalRenames = createSwLocalRenames();
   const topLevelRenames = createTopLevelRenames();
+  const appStrings = { tabsMessage: `tabs:${randomBytes(4).toString("hex")}`, blockHeader: `x-${randomBytes(4).toString("hex")}` };
   const handlerRenames = createHandlerRenames();
   const tabAttr = createTabAttr();
   let handlerJsCount = 0;
@@ -2637,6 +2721,8 @@ async function build() {
   let routeRewriteJs = 0;
   const routeTable = routeRewriteTable(pageRoutes);
 
+  const pendingApp = [];
+  const appHtmlSources = await Promise.all((await collectFiles(SRC_DIR, name => name.endsWith(".html"))).map(file => readFile(file, "utf8")));
   await Promise.all(
     [...appPlan.entries()].map(async ([filePath, { basename, publicPath, fullPath }]) => {
       try {
@@ -2667,8 +2753,21 @@ async function build() {
         }
         if (basename === "launcher.js") output = patchOrFail(output, /const CATALOGUE_KEY = \[0\];/, `const CATALOGUE_KEY = ${JSON.stringify(catalogueKey)};`, "launcher.js catalogue key");
         output = applyTopLevelRenames(output, basename, topLevelRenames);
+        output = replaceAll(replaceAll(output, "tabs:navigate", appStrings.tabsMessage), "x-block-kind", appStrings.blockHeader);
         references.push({ file: `${basename} (${publicPath})`, source: output });
-
+        pendingApp.push({ filePath, basename, publicPath, fullPath, output });
+      } catch (err) {
+        if (err instanceof CodecPatchError) codecFailures.push(err.message);
+        console.error(chalk.red(`  x ${basename}: ${err.message}`));
+        failed++;
+      }
+    }),
+  );
+  const appReserved = appReservedNames(pendingApp, [...handlerRenames.values(), ...topLevelRenames.values(), ...swLocalRenames.values()], appHtmlSources);
+  for (const entry of pendingApp) {
+    const { filePath, basename, publicPath, fullPath } = entry;
+    try {
+      let output = renameTopLevelDecls(entry.output, appReserved);
         if (DYNAMIC_BASE) {
           if (basename === "launcher.js") output = patchOrFail(output, /return JSON\.parse\(new TextDecoder\(\)\.decode\(bytes\)\);/, 'return JSON.parse(new TextDecoder().decode(bytes).split("/__" + "IB__").join(self.__B));', "launcher.js catalogue base");
           output = baseToRuntime(output);
@@ -2676,7 +2775,7 @@ async function build() {
           if (output.includes("__IB__")) throw new CodecPatchError(`${basename}: the dynamic-base placeholder survived in application code`);
         }
         const terserOnly = TERSER_ONLY.has(basename);
-        if (OBFUSCATE) output = terserOnly ? await minifyVendor(output, { module: false }) : await runObfuscator(output, basename);
+        if (OBFUSCATE) output = terserOnly ? await minifyVendor(output, { module: false }) : await runObfuscator(output, basename, appReserved);
 
         await mkdir(path.dirname(fullPath), { recursive: true });
         await writeFile(fullPath, output, "utf8");
@@ -2685,13 +2784,12 @@ async function build() {
 
         const tag = !OBFUSCATE ? "(renamed)" : terserOnly ? "(terser only)" : "(obfuscated)";
         console.log(chalk.green(`  + ${basename} -> ${publicPath} ${tag}`));
-      } catch (err) {
+    } catch (err) {
         if (err instanceof CodecPatchError) codecFailures.push(err.message);
         console.error(chalk.red(`  x ${basename}: ${err.message}`));
         failed++;
-      }
-    }),
-  );
+    }
+  }
 
   if (codecFailures.length) {
     console.error(chalk.red("\nAborting: URL codec patching failed."));
@@ -2805,7 +2903,7 @@ async function build() {
 
   await mkdir(RUNTIME_DIR, { recursive: true });
   await writeFile(path.join(DIST_DIR, ".assetsignore"), ".runtime\n", "utf8");
-  await writeFile(path.join(RUNTIME_DIR, "vendor-map.cjs"), `"use strict";\n// Generated by build.js on every build. Do not edit; do not serve.\nmodule.exports = ${JSON.stringify(manifest, null, 2)};\n`, "utf8");
+  await writeFile(path.join(RUNTIME_DIR, "vendor-map.cjs"), `"use strict";\n// Generated by build.js on every build. Do not edit; do not serve.\nmodule.exports = ${JSON.stringify(vendorMapForDist(manifest), null, 2)};\n`, "utf8");
   await verifyRuntimeMap(manifest);
   if (STATIC_HOST) {
     const redirects = buildRedirects(manifest.routes);

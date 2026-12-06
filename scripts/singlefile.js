@@ -605,6 +605,10 @@ export async function packDist({ distDir, smallEdition = false, describe = false
     const text = entry.data.toString("latin1");
     for (const host of hosts) if (text.includes(host)) fail(`Wisp host ${host} is readable in ${entry.path}`);
   }
+  for (const entry of entries) {
+    const runs = entry.data.toString("latin1").match(/[\x20-\x7e]{8,}/g) ?? [];
+    if (runs.some(run => run.toLowerCase().includes("scramjet"))) fail(`${entry.path} contains the word "scramjet"`);
+  }
 
   let offset = 0;
   const index = entries.map(entry => {
