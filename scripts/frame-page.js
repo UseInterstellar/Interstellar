@@ -84,7 +84,7 @@ if (new URLSearchParams(location.search).has("_")) openApp();
 else fromHash();
 })();`;
 
-export const cloakBody = ({ bundle, defaults, ext, name, payload, ...options }) => {
+export const cloakBody = ({ bundle, defaults, ext, name, payload, boot, ...options }) => {
   const entryUrl = `${name}.${ext}?_=1`;
   const enter = text => text.split(bundle.entry).join(entryUrl);
   const pages = bundle.pages.map(page => `<script type="text/html" data-isv-page="${xml(page.rel)}" data-isv-title="${xml(page.title)}">${cdata(enter(page.html))}</script>`).join("\n");
@@ -97,7 +97,7 @@ export const cloakBody = ({ bundle, defaults, ext, name, payload, ...options }) 
 </div>
 ${pages}
 <script><![CDATA[
-${cloakScript(bundle, bootScript({ ...options, defaults }), entryUrl.slice(entryUrl.indexOf("?")))}
+${cloakScript(bundle, boot ?? bootScript({ ...options, defaults }), entryUrl.slice(entryUrl.indexOf("?")))}
 ]]></script>
 </body>`;
 };

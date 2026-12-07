@@ -128,7 +128,7 @@ function walk(dir, base = dir) {
   return files;
 }
 
-function pickName(outDir, ext) {
+export function pickName(outDir, ext) {
   const words = readFileSync(path.join(ROOT, "src", "build", "words.txt"), "utf8")
     .split(/\r?\n/)
     .map(word => word.trim().toLowerCase())
