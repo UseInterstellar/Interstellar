@@ -137,7 +137,7 @@ const addressBar = (() => {
           event.clipboardData.setData("text/plain", cleaned);
           event.preventDefault();
         }
-      } catch {}
+      } catch { }
     });
     input.addEventListener("paste", event => {
       try {
@@ -147,7 +147,7 @@ const addressBar = (() => {
         if (cleaned === pasted) return;
         event.preventDefault();
         insertCleanText(input, cleaned);
-      } catch {}
+      } catch { }
     });
     renderAddress();
   }
@@ -240,8 +240,8 @@ function popoutTab() {
   const newWindow = window.open("about:blank", "_blank");
   if (!newWindow) return;
 
-  const cloakName = store.get("name") || "My Drive - Google Drive";
-  const cloakIcon = store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png";
+  const cloakName = store.get("name") || "Wikipedia";
+  const cloakIcon = store.get("icon") || "https://www.wikipedia.org/static/favicon/wikipedia.ico";
 
   newWindow.document.title = cloakName;
 
@@ -620,7 +620,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const doc = newIframe.contentDocument;
         doc.addEventListener("click", handleTopNavigation, true);
         doc.addEventListener("submit", handleTopNavigation, true);
-      } catch {}
+      } catch { }
       addressBar.updateAddressBar();
     });
 
@@ -710,7 +710,7 @@ document.addEventListener("DOMContentLoaded", () => {
 if (navigator.userAgent.includes("Chrome")) {
   window.addEventListener("resize", () => {
     try {
-      navigator.keyboard?.lock(["Escape"])?.catch?.(() => {});
-    } catch {}
+      navigator.keyboard?.lock(["Escape"])?.catch?.(() => { });
+    } catch { }
   });
 }

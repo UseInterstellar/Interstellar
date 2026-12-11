@@ -35,8 +35,8 @@ if (!inFrame && !navigator.userAgent.includes("Firefox") && store.get("ab") === 
     const link = doc.createElement("link");
     const script = doc.createElement("script");
 
-    const name = store.get("name") || "My Drive - Google Drive";
-    const icon = store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png";
+    const name = store.get("name") || "Wikipedia";
+    const icon = store.get("icon") || "https://www.wikipedia.org/static/favicon/wikipedia.ico";
 
     doc.title = name;
     link.rel = "icon";
@@ -135,9 +135,9 @@ function openHomeAboutBlank() {
   const iframe = doc.createElement("iframe");
   const link = doc.createElement("link");
   const script = doc.createElement("script");
-  doc.title = store.get("name") || "My Drive - Google Drive";
+  doc.title = store.get("name") || "Wikipedia";
   link.rel = "icon";
-  link.href = absoluteUrl(store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png");
+  link.href = absoluteUrl(store.get("icon") || "https://www.wikipedia.org/static/favicon/wikipedia.ico");
   iframe.src = cloakHost.location.href;
   Object.assign(iframe.style, { position: "fixed", inset: "0", border: "none", outline: "none", width: "100%", height: "100%" });
   script.textContent = "window.onbeforeunload = event => { const message = 'Leave Site?'; (event || window.event).returnValue = message; return message; };";

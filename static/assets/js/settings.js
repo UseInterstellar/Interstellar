@@ -822,8 +822,8 @@ function openAboutBlank() {
     return;
   }
 
-  const name = store.get("name") || "My Drive - Google Drive";
-  const icon = store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png";
+  const name = store.get("name") || "Wikipedia";
+  const icon = store.get("icon") || "https://www.wikipedia.org/static/favicon/wikipedia.ico";
   const panicLink = reconstructNavigationUrl(store.get("pLink")) ?? getRandomURL();
 
   const doc = popup.document;
