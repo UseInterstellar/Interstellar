@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { cloakDefaults, frameCloak, prepareCloak } from "./cloak-svg.js";
 import { cloakBody, iconLink, plainBody, xml } from "./frame-page.js";
-import { buildSingleFile, pickName } from "./singlefile.js";
+import { buildSingleFile, pickName, scrubWords } from "./singlefile.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CDN_HOST = "cdn.jsdelivr.net";
@@ -105,7 +105,7 @@ body.appendChild(cdnScript);`;
   const names = [];
   for (let i = 0; i < count; i++) {
     const name = pickName(cloakDir, "svg");
-    writeFileSync(path.join(cloakDir, `${name}.svg`), svgDoc(defaults, cloakBody({ bundle, defaults, ext: "svg", name, payload: "", boot })));
+    writeFileSync(path.join(cloakDir, `${name}.svg`), scrubWords(svgDoc(defaults, cloakBody({ bundle, defaults, ext: "svg", name, payload: "", boot }))));
     names.push(`${name}.svg`);
   }
   console.log(chalk.green(`\nWrote ${count} cloak(s) to singlefile/svg/${cloak}/:`));

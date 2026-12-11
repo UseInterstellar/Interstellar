@@ -442,7 +442,7 @@ ${
       await install(got.bytes);
       await cache.put("/__etag", new Response(got.etag));`
     : `      say("Unpacking...");
-      const b64 = d.getElementById("p").textContent.trim();
+      const b64 = d.getElementById("p").textContent.replace(/\\s+/g, "");
       const packed = new Uint8Array(Math.ceil(b64.length * 3 / 4));
       let used = 0;
       for (let i = 0; i < b64.length; i += 1 << 20) {
@@ -668,6 +668,27 @@ async function obfuscateLoader(source) {
   }).getObfuscatedCode();
 }
 
+const PAYLOAD_SLOT = "__ISV_PAYLOAD_SLOT__";
+
+function breakWords(text) {
+  let out = text;
+  for (const match of [...text.matchAll(/wisp|cloak/gi)].reverse()) out = out.slice(0, match.index + 2) + "\n" + out.slice(match.index + 2);
+  return out;
+}
+
+const WORD_SWAPS = [
+  { from: "wisp", to: "relay", pattern: /wisp(?!_|\s*:)/gi },
+  { from: "cloak", to: "veil", pattern: /cloak/gi },
+];
+
+export function scrubWords(text) {
+  let out = text;
+  for (const { to, pattern } of WORD_SWAPS) {
+    out = out.replace(pattern, match => (match[0] === match[0].toUpperCase() ? to[0].toUpperCase() + to.slice(1) : to));
+  }
+  return out;
+}
+
 export async function buildSingleFile({ kind, ext = kind, wrap, outSub }) {
   LABEL = `build-${kind}`;
   const outDir = path.join(ROOT, "singlefile", kind, outSub ?? "");
@@ -696,7 +717,9 @@ export async function buildSingleFile({ kind, ext = kind, wrap, outSub }) {
   const { cacheName, loader, publishedLoader, external, count, packed } = result;
 
   const name = pickName(outDir, ext);
-  const output = wrap({ name, payload: external ? external.payload : packed.toString("base64"), cacheName, loaderName: publishedLoader, count, external: external?.boot ?? null });
+  const payloadText = external ? external.payload : breakWords(packed.toString("base64"));
+  const template = wrap({ name, payload: PAYLOAD_SLOT, cacheName, loaderName: publishedLoader, count, external: external?.boot ?? null });
+  const output = scrubWords(template).split(PAYLOAD_SLOT).join(payloadText);
   writeFileSync(path.join(outDir, `${name}.${ext}`), output);
   writeFileSync(path.join(outDir, publishedLoader), loader);
 
