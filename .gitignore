@@ -1,6 +1,11 @@
 node_modules
 dist
 data/ 
+test/
+tests/
+analysis/
+
+# masqr cloaks
 decoy/
 !static/decoy/
 static/decoy/*
@@ -13,11 +18,16 @@ static/decoy/*
 !static/decoy/nginx/
 !static/decoy/vercel-paused/
 !static/decoy/vercel-404/
-test/
-tests/
-analysis/
+
+# singlefile hosting
 singlefile/
 .packs/
+
+# firebase
+firebase-debug.log
+.firebaserc
+firebase.json
+.firebase
 
 .idea
 .DS_Store
