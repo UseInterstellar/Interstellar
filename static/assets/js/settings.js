@@ -11,7 +11,7 @@ function tokenizeDropdowns() {
     used.add(token);
     return token;
   };
-  const lace = window.laceTitle || (text => text);
+  const lace = text => text;
 
   for (const select of document.querySelectorAll("select")) {
     const toToken = new Map();
@@ -732,7 +732,7 @@ function handleDropdownChange(selectElement) {
   if (preset) {
     store.set("name", preset.name);
     store.set("icon", preset.icon);
-    document.getElementById("page-title").textContent = (window.laceTitle || (s => s))(preset.name);
+    document.getElementById("page-title").textContent = preset.name;
     document.getElementById("tab-favicon").setAttribute("href", preset.icon);
   }
 
@@ -755,7 +755,7 @@ function applyCustomPreset() {
 
   if (nameVal) {
     store.set("CustomName", nameVal);
-    document.getElementById("page-title").textContent = (window.laceTitle || (s => s))(nameVal);
+    document.getElementById("page-title").textContent = nameVal;
   } else {
     store.remove("CustomName");
   }
@@ -836,7 +836,7 @@ function openAboutBlank() {
   const link = doc.createElement("link");
   const script = doc.createElement("script");
 
-  doc.title = (window.laceTitle || (s => s))(name);
+  doc.title = name;
   link.rel = "icon";
   link.href = absoluteUrl(icon);
 
@@ -1125,7 +1125,7 @@ async function resetEngineData() {
 }
 
 function storageText(text) {
-  return typeof window.laceTitle === "function" ? window.laceTitle(text, false) : text;
+  return text;
 }
 
 function showStorageStatus(status, outcome) {

@@ -38,7 +38,7 @@ if (!inFrame && !navigator.userAgent.includes("Firefox") && store.get("ab") === 
     const name = store.get("name") || "My Drive - Google Drive";
     const icon = store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png";
 
-    doc.title = (window.laceTitle || (s => s))(name);
+    doc.title = name;
     link.rel = "icon";
     link.href = absoluteUrl(icon);
 
@@ -81,7 +81,7 @@ const SplashT = [
 let SplashI = Math.floor(Math.random() * SplashT.length);
 const SplashE = document.getElementById("splash");
 
-const laceSplash = window.laceTitle ? s => window.laceTitle(s, false) : s => s;
+const laceSplash = s => s;
 function paintSplash() {
   SplashE.innerText = laceSplash(SplashT[SplashI]);
 }
@@ -135,7 +135,7 @@ function openHomeAboutBlank() {
   const iframe = doc.createElement("iframe");
   const link = doc.createElement("link");
   const script = doc.createElement("script");
-  doc.title = (window.laceTitle || (s => s))(store.get("name") || "My Drive - Google Drive");
+  doc.title = store.get("name") || "My Drive - Google Drive";
   link.rel = "icon";
   link.href = absoluteUrl(store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png");
   iframe.src = cloakHost.location.href;

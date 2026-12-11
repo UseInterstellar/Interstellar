@@ -1,6 +1,6 @@
 {
   "name": "interstellar",
-  "version": "6.4.33",
+  "version": "6.4.35",
   "type": "module",
   "engines": {
     "node": ">=22.23.4 <23",

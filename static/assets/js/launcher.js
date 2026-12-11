@@ -17,7 +17,6 @@ function setInStorage(baseKey, value) {
   store.setRaw(getStorageKey(baseKey), value);
 }
 
-const ZERO_WIDTH = ["​", "‌", "‍", "⁠", "﻿"];
 const ZERO_WIDTH_RE = /​|‌|‍|‎|‏|⁠|﻿/g;
 
 function stripZeroWidth(text) {
@@ -25,10 +24,9 @@ function stripZeroWidth(text) {
 }
 
 function createSpanElements(text) {
-  const points = Array.from(text);
-  return points.map((char, index) => {
+  return Array.from(text).map(char => {
     const span = document.createElement("span");
-    span.textContent = index < points.length - 1 ? char + ZERO_WIDTH[Math.floor(Math.random() * ZERO_WIDTH.length)] : char;
+    span.textContent = char;
     return span;
   });
 }

@@ -309,80 +309,6 @@ function absoluteUrl(raw) {
   }
 }
 
-const titleHomoglyphs = {
-  a: "а",
-  c: "с",
-  e: "е",
-  i: "і",
-  j: "ј",
-  o: "о",
-  p: "р",
-  s: "ѕ",
-  x: "х",
-  y: "у",
-  A: "А",
-  B: "В",
-  C: "С",
-  E: "Е",
-  H: "Н",
-  I: "І",
-  J: "Ј",
-  K: "К",
-  M: "М",
-  O: "О",
-  P: "Р",
-  S: "Ѕ",
-  T: "Т",
-  X: "Х",
-  Y: "Ү",
-};
-
-const keywordLookalikes = {
-  ...titleHomoglyphs,
-  u: "ս",
-  U: "Ս",
-  r: "ր",
-  R: "Ր",
-  l: "Ӏ",
-  L: "Ӏ",
-};
-
-const triggerTokens = ["ultraviolet", "scramjet", "baremux", "libcurl", "unblock", "proxy", "epoxy", "wisp", "bare", "enter", "url"];
-
-function laceTitle(text, homoglyphs = true) {
-  const points = Array.from(text || "");
-  const lower = points
-    .map(p => {
-      const l = p.toLowerCase();
-      return [...l].length === 1 ? l : p;
-    })
-    .join("");
-  const keywordGlyph = new Map();
-  for (const tok of triggerTokens) {
-    let from = 0;
-    for (let idx = lower.indexOf(tok, from); idx !== -1; idx = lower.indexOf(tok, from)) {
-      from = idx + 1;
-      for (let j = 0; j < tok.length; j++) {
-        const glyph = keywordLookalikes[points[idx + j]];
-        if (glyph) {
-          keywordGlyph.set(idx + j, glyph);
-          break;
-        }
-      }
-    }
-  }
-  let out = "";
-  for (let i = 0; i < points.length; i++) {
-    if (keywordGlyph.has(i)) {
-      out += keywordGlyph.get(i);
-      continue;
-    }
-    const swap = homoglyphs && titleHomoglyphs[points[i]] && Math.random() < 0.5;
-    out += swap ? titleHomoglyphs[points[i]] : points[i];
-  }
-  return out;
-}
-window.laceTitle = laceTitle;
 
 const NAV_HOMOGLYPHS = { a: "а", c: "с", e: "е", i: "і", k: "к", m: "м", o: "о", p: "р", s: "ѕ", t: "т", x: "х", y: "у" };
 
@@ -453,7 +379,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function applyCloak() {
     const cloakName = store.get("CustomName") || store.get("name");
     const cloakIcon = store.get("CustomIcon") || store.get("icon");
-    if (title) title.textContent = !cloakName && shipped?.title ? shipped.title : laceTitle(cloakName || defaultTitle);
+    if (title) title.textContent = cloakName || shipped?.title || defaultTitle;
     const safeIcon = cloakIcon ? reconstructSafeUrl(cloakIcon) : null;
     if (icon) icon.setAttribute("href", safeIcon || defaultIcon);
   }

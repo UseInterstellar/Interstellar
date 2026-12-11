@@ -93,11 +93,11 @@ const addressBar = (() => {
   }
 
   function laceKeywords(url) {
-    return window.laceTitle ? window.laceTitle(url, false) : url;
+    return url;
   }
 
   function laceTabTitle(text) {
-    return window.laceTitle ? window.laceTitle(text, true) : text;
+    return text;
   }
 
   function renderAddress() {
@@ -243,7 +243,7 @@ function popoutTab() {
   const cloakName = store.get("name") || "My Drive - Google Drive";
   const cloakIcon = store.get("icon") || "https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png";
 
-  newWindow.document.title = (window.laceTitle || addressBar.laceKeywords)(cloakName);
+  newWindow.document.title = cloakName;
 
   const link = newWindow.document.createElement("link");
   link.rel = "icon";
