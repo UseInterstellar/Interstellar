@@ -340,6 +340,13 @@ function goForward() {
   }
 }
 
+const captchaState = new WeakMap();
+
+function resetCaptchaState(frame) {
+  captchaState.get(frame)?.notice?.remove();
+  captchaState.delete(frame);
+}
+
 window.addEventListener("load", () => {
   navigator.serviceWorker.register("../sw.js", { scope: "/uv/" }).catch(err => console.error("[SW] registration failed:", err));
 
@@ -566,7 +573,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const CAPTCHA_MAX_RETRIES = 3;
   const CAPTCHA_RETRY_DELAY_MS = 5000;
-  const captchaState = new WeakMap();
 
   function captchaStateOf(frame) {
     let state = captchaState.get(frame);
@@ -575,11 +581,6 @@ document.addEventListener("DOMContentLoaded", () => {
       captchaState.set(frame, state);
     }
     return state;
-  }
-
-  function resetCaptchaState(frame) {
-    captchaState.get(frame)?.notice?.remove();
-    captchaState.delete(frame);
   }
 
   function frameHasCaptcha(frame) {
