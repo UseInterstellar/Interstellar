@@ -232,7 +232,8 @@ function isInsideAdFrame() {
       const parent = child.parent;
       if (!parent.adsActive) continue;
       if (parent.document.body?.dataset.shell === "true") return false;
-      return !parent.document.getElementById("frame-container")?.contains(child.frameElement);
+      const container = parent.document.getElementById("frame-container");
+      return Boolean(container) && !container.contains(child.frameElement);
     }
   } catch {}
   return false;

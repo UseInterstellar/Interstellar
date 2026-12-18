@@ -2870,6 +2870,9 @@ async function build() {
       html = handlerAttrs.html;
       handlerHtmlCount += handlerAttrs.count;
 
+      if (!/<head[\s>]/i.test(html)) throw new Error(`${name}: no <head> to carry the build marker. Upstream changed.`);
+      html = html.replace(/<head([^>]*)>/i, `<head$1><meta name="generator" content="${buildId}">`);
+
       if (name === "settings.html") {
         const injected = injectVersionInfo(html, versionInfo);
         html = injected.html;

@@ -193,13 +193,14 @@
         if (node.nodeType !== 1) continue;
         const frames = node.tagName === "IFRAME" ? [node] : (node.querySelectorAll?.("iframe") ?? []);
         for (const frame of frames) {
-          if (adFrames.has(frame)) {
+          const isTabFrame = frame.dataset.tabId !== undefined || frame.closest("#frame-container");
+          if (adFrames.has(frame) && !isTabFrame) {
             if (record.type === "attributes") checkedFrames.delete(frame);
             if (!checkedFrames.has(frame)) {
               checkedFrames.add(frame);
               checkAdFrame(frame);
             }
-          } else if (!frame.closest("#frame-container") && frame.getAttribute("src")) {
+          } else if (!isTabFrame && frame.getAttribute("src")) {
             try {
               const url = new URL(frame.getAttribute("src"), document.baseURI);
               if (url.origin === location.origin && !checkedFrames.has(frame)) {
