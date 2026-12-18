@@ -24,6 +24,10 @@ sj.addEventListener("handleResponse", event => {
 
 const userKey = new URL(location).searchParams.get("userkey");
 
+function isWispFailure(text) {
+  return /WebSocketConnectFailed|WsImplSocketClosed|MuxTaskEnded|websocket/i.test(text) && !text.includes("WispCloseReason");
+}
+
 function notifyWispFailure() {
   self.clients.matchAll({ type: "window" }).then(clients => {
     for (const client of clients) client.postMessage({ type: "wisp-failed" });
@@ -51,10 +55,14 @@ self.addEventListener("fetch", event => {
 
       if (await sj.route(event)) {
         try {
-          return await sj.fetch(event);
+          const response = await sj.fetch(event);
+          if (response.status === 500 && ["document", "iframe"].includes(event.request.destination)) {
+            const page = await response.clone().text();
+            if (isWispFailure(page)) notifyWispFailure();
+          }
+          return response;
         } catch (error) {
-          const text = String(error?.message ?? error);
-          if (/WebSocketConnectFailed|WsImplSocketClosed|websocket/i.test(text) && !text.includes("WispCloseReason")) notifyWispFailure();
+          if (isWispFailure(String(error?.message ?? error))) notifyWispFailure();
           throw error;
         }
       }

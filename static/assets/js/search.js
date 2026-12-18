@@ -412,16 +412,19 @@ function isValidUrl(val = "") {
     }
   }
 
+
   async function failOverWisp() {
-    if (!activeConnection || !BUILT_WISP || customWispUrl() || failoverRunning) return;
+    if (!activeConnection || failoverRunning) return;
     if (Date.now() - lastFailover < 5000) return;
     failoverRunning = true;
     try {
       const failed = activeWisp;
-      const next = await pickBuiltWisp([failed]);
-      if (next === failed) return;
+      const canSwitch = BUILT_WISP && !customWispUrl();
+      const next = canSwitch ? await pickBuiltWisp([failed]) : failed;
+      if (canSwitch && next === failed) return;
       activeWisp = next;
       lastFailover = Date.now();
+      if (next === failed) store.remove("transport-signature");
       await applyWispTransport(activeConnection, next);
     } catch {
     } finally {
@@ -438,6 +441,7 @@ function isValidUrl(val = "") {
     const connection = new BareMuxConnection(vendor.baremuxWorker);
     activeConnection = connection;
     activeWisp = await getWispUrl();
+    if (isTabsPage()) store.remove("transport-signature");
     await applyWispTransport(connection, activeWisp);
 
     navigator.serviceWorker?.addEventListener("message", event => {

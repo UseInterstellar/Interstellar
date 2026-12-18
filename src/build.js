@@ -852,7 +852,7 @@ const swLocalPattern = name => new RegExp(`(?<![\\w$./"'\`-])${name}(?![\\w$])`,
 
 const TOP_LEVEL_RENAME_COUNTS = {
   "search.js": { customWispUrl: 6 },
-  "sw.js": { notifyWispFailure: 2 },
+  "sw.js": { notifyWispFailure: 3 },
   "settings.js": { ACTIVE_SCRAMJET_DB_NAME: 3 },
 };
 
