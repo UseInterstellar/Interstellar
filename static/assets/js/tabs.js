@@ -357,6 +357,7 @@ window.addEventListener("load", () => {
   }
 
   async function navigateFrame(frame, url) {
+    resetCaptchaState(frame);
     window.announceWispTest?.();
     if (window.__settled) await window.__settled();
     const verdict = await window.blockPages.check(url);
@@ -563,6 +564,88 @@ document.addEventListener("DOMContentLoaded", () => {
     openInNewTab(destination);
   }
 
+  const CAPTCHA_MAX_RETRIES = 3;
+  const CAPTCHA_RETRY_DELAY_MS = 5000;
+  const captchaState = new WeakMap();
+
+  function captchaStateOf(frame) {
+    let state = captchaState.get(frame);
+    if (!state) {
+      state = { sawCaptcha: false, retries: 0, retryDue: false, notice: null };
+      captchaState.set(frame, state);
+    }
+    return state;
+  }
+
+  function resetCaptchaState(frame) {
+    captchaState.get(frame)?.notice?.remove();
+    captchaState.delete(frame);
+  }
+
+  function frameHasCaptcha(frame) {
+    try {
+      return !!frame.contentDocument?.querySelector(".captcha-wrapper");
+    } catch {
+      return false;
+    }
+  }
+
+  function isOnScreen(frame) {
+    return frame.isConnected && frame.classList.contains("active") && document.visibilityState === "visible";
+  }
+
+  function tryCaptchaRetry(frame, state) {
+    if (!state.retryDue || !isOnScreen(frame) || frameHasCaptcha(frame)) return;
+    state.retryDue = false;
+    frame.contentWindow?.location.reload();
+  }
+
+  function refreshCaptchaNotices() {
+    for (const frame of iframeContainer.querySelectorAll("iframe")) {
+      const state = captchaStateOf(frame);
+      const show = state.sawCaptcha && isOnScreen(frame);
+      if (show && !state.notice) {
+        state.notice = document.createElement("div");
+        state.notice.textContent = "Brave is asking you to verify. Click Verify on the page and Interstellar will retry the search.";
+        Object.assign(state.notice.style, {
+          position: "fixed",
+          left: "50%",
+          bottom: "1rem",
+          transform: "translateX(-50%)",
+          zIndex: "9999",
+          padding: "0.5rem 0.9rem",
+          borderRadius: "0.5rem",
+          background: "#222",
+          color: "#fff",
+          font: "14px system-ui, sans-serif",
+        });
+        document.body.appendChild(state.notice);
+      }
+      if (state.notice) state.notice.hidden = !show;
+      tryCaptchaRetry(frame, state);
+    }
+  }
+
+  function onFrameLoad(frame) {
+    const state = captchaStateOf(frame);
+    if (!isOnScreen(frame)) return;
+    if (frameHasCaptcha(frame)) {
+      state.sawCaptcha = true;
+      refreshCaptchaNotices();
+      return;
+    }
+    if (!state.sawCaptcha) return;
+    state.sawCaptcha = false;
+    refreshCaptchaNotices();
+    if (state.retries >= CAPTCHA_MAX_RETRIES) return;
+    state.retries += 1;
+    setTimeout(() => {
+      if (!frame.isConnected) return;
+      state.retryDue = true;
+      tryCaptchaRetry(frame, state);
+    }, CAPTCHA_RETRY_DELAY_MS);
+  }
+
   function createNewTab(startUrl = null) {
     const newTab = document.createElement("li");
     const tabTitle = document.createElement("span");
@@ -596,6 +679,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (startPage) addressBar.setAddress(startPage.displayUrl);
 
     newIframe.addEventListener("load", () => {
+      onFrameLoad(newIframe);
       const page = addressBar.internalPageOf(newIframe);
       try {
         const title = newIframe.contentDocument?.title;
@@ -646,7 +730,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!tabToRemove || !iframeToRemove) return;
 
     tabToRemove.remove();
+    resetCaptchaState(iframeToRemove);
     iframeToRemove.remove();
+    refreshCaptchaNotices();
 
     const remainingTabs = Array.from(tabList.querySelectorAll("li"));
     if (remainingTabs.length === 0) {
@@ -681,6 +767,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else {
       console.error("No selected iframe found with ID:", tabId);
     }
+    refreshCaptchaNotices();
   }
 
   let dragTab = null;
